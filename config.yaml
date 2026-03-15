@@ -1,0 +1,223 @@
+﻿project:
+  name: classflow_agent
+  teacher_name: "白藏"
+  timezone: "Asia/Shanghai"
+
+crm:
+  export_url: "https://api-codecamp-crm.codemao.cn/annual/class/course-detail/export"
+  timeout_seconds: 60
+  verify_ssl: true
+  max_retries: 3
+  retry_backoff_seconds: 2
+  request_content_type: "json"
+  cookie_env_var: "CLASSFLOW_AGENT_CRM_COOKIE"
+  cookie: "REPLACE_WITH_YOUR_COOKIE"
+  browser_cookie:
+    enabled: false
+    browser: "chrome"
+    profile: "Default"
+    remote_debugging_port: 9222
+    start_url: "https://codecamp-crm.codemao.cn/layout/my-class"
+    domain_name: "crm.codemao.cn"
+    fallback_domain_name: "codemao.cn"
+  headers:
+    User-Agent: "Mozilla/5.0"
+    Accept: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*"
+    Content-Type: "application/json;charset=UTF-8"
+    Origin: "https://crm.codemao.cn"
+    Referer: "https://crm.codemao.cn/"
+    X-Requested-With: "XMLHttpRequest"
+  default_payload:
+    term_id: 17079
+    class_id: 122510
+    course_ids:
+      - 9336
+      - 9335
+    time_type: 1
+    queryType: 2
+    nct_user: ""
+    node_course_id_list: []
+    node_id_list: []
+    node_status: 0
+    oj_question_state: 0
+    report_event_flag: ""
+    send_photo_comments: ""
+    send_video_comments: ""
+    stay_time_range_list: []
+    study_report_feedback_grade: ""
+    study_report_sending_status: ""
+    watch_process_range_list: []
+    week_test_oj_status: 0
+    liveCourseList:
+      - courseId: 9336
+        paramValue: [0, 1]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: [0, 1]
+        isAllSelect: true
+    openCourseList:
+      - courseId: 9336
+        paramValue: [0, 1]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: [0, 1]
+        isAllSelect: true
+    sendFeedbackList:
+      - courseId: 9336
+        paramValue: [0, 1, 2]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: [0, 1, 2]
+        isAllSelect: true
+    weekTestList:
+      - courseId: 9336
+        paramValue: [0, 1]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: [0, 1]
+        isAllSelect: true
+    workLevelList:
+      - courseId: 9336
+        paramValue: ["A+", "A", "A-", "B", "C", "0"]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: ["A+", "A", "A-", "B", "C", "0"]
+        isAllSelect: true
+    workStateList:
+      - courseId: 9336
+        paramValue: ["NOT_SUBMIT", "UNREVIEW", "NOT_PASS", "WAIT_CHECK", "PASS"]
+        isAllSelect: true
+      - courseId: 9335
+        paramValue: ["NOT_SUBMIT", "UNREVIEW", "NOT_PASS", "WAIT_CHECK", "PASS"]
+        isAllSelect: true
+  response_validation:
+    min_file_size_bytes: 256
+    allowed_content_types:
+      - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      - "application/octet-stream"
+      - "application/vnd.ms-excel"
+
+parser:
+  sheet_name: 0
+  fail_on_missing_required_fields: true
+  required_standard_fields:
+    - "student_name"
+    - "attendance_status"
+    - "completion_status"
+  field_mapping:
+    student_name:
+      - "孩子姓名"
+      - "学生姓名"
+      - "姓名"
+    student_id:
+      - "用户ID"
+      - "学生ID"
+      - "学员ID"
+    attendance_status:
+      - "到课"
+      - "直播到课与否"
+      - "到课状态"
+      - "出勤状态"
+    completion_status:
+      - "完课"
+      - "完课状态"
+      - "课程完成状态"
+    leave_reason:
+      - "请假原因"
+      - "缺勤原因"
+    learning_mode:
+      - "学习方式"
+      - "学习模式"
+    parent_contact:
+      - "手机号"
+      - "家长联系方式"
+      - "联系电话"
+  passthrough_field_mapping:
+    course_progress:
+      - "课程进度"
+    class_time:
+      - "上课时间"
+    attended_time:
+      - "到课时间"
+    completed_time:
+      - "完课时间"
+    followup_record:
+      - "跟进记录"
+  boolean_rules:
+    attended_keywords:
+      - "已到课"
+      - "到课"
+      - "是"
+    not_attended_keywords:
+      - "未到课"
+      - "缺勤"
+      - "否"
+    completed_keywords:
+      - "已完课"
+      - "完课"
+      - "是"
+    not_completed_keywords:
+      - "未完课"
+      - "未完成"
+      - "否"
+    leave_keywords:
+      - "请假"
+    self_study_keywords:
+      - "自主学习"
+
+paths:
+  raw_dir: "data/raw"
+  output_dir: "data/output"
+  history_dir: "data/history"
+  log_dir: "logs"
+
+export:
+  output_prefix: "system_execution_list"
+  datetime_format: "%Y%m%d_%H%M%S"
+
+execution_panel:
+  auto_open: true
+  note_default: "请将以上 ID 粘贴到 CRM 中筛选后，全选并点击群发。"
+  phone_note_19_40: "请优先联系电话跟进名单中的学生家长。"
+  now_config:
+    note_default: "请将以上 ID 粘贴到 CRM 中筛选后，继续执行跟进或电话联系。"
+    sections:
+      - target_sheet: "weekly_target_incomplete"
+        title: "本周未完成目标名单"
+        audience: "本周仍需继续跟进的学生"
+        message: "家长您好，孩子本周课程仍有学习任务未完成，麻烦您协助提醒孩子尽快完成，如有特殊情况请及时告知，谢谢。"
+      - target_sheet: "continuous_incomplete"
+        title: "连续未完课名单"
+        audience: "需要优先跟进的连续未完课学生"
+        message: "家长您好，孩子近期连续存在未完课情况，麻烦您协助关注孩子当前学习进度，如有特殊情况请及时告知，谢谢。"
+      - target_sheet: "phone_priority"
+        title: "电话优先级名单"
+        audience: "建议优先电话跟进的学生"
+        message: "家长您好，孩子当前仍有课程学习情况需要进一步确认，这边想和您同步一下孩子最近的课堂状态，方便时请留意电话，谢谢。"
+        note: "请优先处理 P1/P2 学生家长。"
+  time_configs:
+    "19:05":
+      target_sheet: "unattended"
+      audience: "未到课学生（已排除请假、自主学习）"
+      message: "家长您好，孩子今晚课程已经开始了，目前还未进入课堂，麻烦提醒孩子尽快上线，如有特殊情况请及时告知，谢谢。"
+    "19:20":
+      target_sheet: "unattended"
+      audience: "未到课学生（已排除请假、自主学习）"
+      message: "家长您好，孩子今晚课程已经开始一段时间了，目前仍未进入课堂，麻烦提醒孩子尽快上线，如有特殊情况请及时告知，谢谢。"
+    "19:40":
+      target_sheet: "phone_followup_19_40"
+      audience: "电话跟进学生"
+      message: "家长您好，孩子今晚课程已经开始较久，目前仍未完成课堂学习，麻烦您协助确认孩子当前情况，如有特殊情况请及时告知，谢谢。"
+
+schedule:
+  realtime_times:
+    - "19:05"
+    - "19:20"
+    - "19:40"
+  poll_seconds: 30
+
+logging:
+  level: "INFO"
+  file_name: "app.log"
+  format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+
