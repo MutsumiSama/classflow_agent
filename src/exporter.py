@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
+from src.rules_t1 import describe_t1_rules
 
 
 class ExcelExporter:
@@ -50,7 +51,7 @@ class ExcelExporter:
         target_path.write_text(panel_text, encoding="utf-8")
         self.logger.info("Execution panel created: %s", target_path)
 
-        if bool(config.get("execution_panel", {}).get("auto_open", False)):
+        if self._should_auto_open(config):
             self.try_open_file(target_path)
 
         return target_path
@@ -69,7 +70,7 @@ class ExcelExporter:
         target_path.write_text(panel_text, encoding="utf-8")
         self.logger.info("Now panel created: %s", target_path)
 
-        if bool(config.get("execution_panel", {}).get("auto_open", False)):
+        if self._should_auto_open(config):
             self.try_open_file(target_path)
 
         return target_path
@@ -113,6 +114,9 @@ class ExcelExporter:
             "",
             "【群发文案】",
             message,
+            "",
+            "【学生列表】",
+            self._build_student_contact_lines(unique_target_df),
             "",
         ]
 
@@ -211,6 +215,16 @@ class ExcelExporter:
                 ]
             )
 
+        rule_lines = describe_t1_rules()
+        if rule_lines:
+            sections.extend(
+                [
+                    "【课后跟进规则】",
+                    "\n".join(rule_lines),
+                    "",
+                ]
+            )
+
         return "\n".join(sections).strip() + "\n"
 
     def try_open_file(self, file_path: str | Path) -> None:
@@ -248,6 +262,20 @@ class ExcelExporter:
             parent_contact = self._display_value(row.get("parent_contact"))
             followup_reason = self._display_value(row.get("rule_reason"))
             lines.append(f"{student_name} | {parent_contact} | {followup_reason}")
+        return "\n".join(lines)
+
+    def _build_student_contact_lines(self, df: pd.DataFrame) -> str:
+        """Build simple student list lines for quick reference below the message."""
+        unique_df = self._deduplicate_students(df)
+        if unique_df.empty:
+            return "无"
+
+        lines: list[str] = []
+        for _, row in unique_df.iterrows():
+            student_id = self._display_value(row.get("student_id"))
+            student_name = self._display_value(row.get("student_name"))
+            parent_contact = self._display_value(row.get("parent_contact"))
+            lines.append(f"{student_id} | {student_name} | {parent_contact}")
         return "\n".join(lines)
 
     def _build_now_detail_lines(self, df: pd.DataFrame, sheet_name: str) -> str:
@@ -303,3 +331,9 @@ class ExcelExporter:
         for char in invalid_chars:
             safe_name = safe_name.replace(char, "_")
         return safe_name[:31]
+
+    def _should_auto_open(self, config: dict[str, Any]) -> bool:
+        """Decide whether local auto-open should run in this process."""
+        if os.environ.get("CLASSFLOW_AGENT_SUPPRESS_AUTO_OPEN") == "1":
+            return False
+        return bool(config.get("execution_panel", {}).get("auto_open", False))

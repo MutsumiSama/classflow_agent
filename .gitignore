@@ -22,6 +22,9 @@ data/output/*
 
 data/history/*
 !data/history/.gitkeep
+data/raw_exports/
+data/raw_imports/
+data/teacher_notes.xlsx
 
 .DS_Store
 Thumbs.db

@@ -13,6 +13,7 @@ from typing import Any
 
 from src.api_client import CRMApiClient
 from src.exporter import ExcelExporter
+from src.notifier_dingtalk import DingtalkNotifier
 from src.parser import ExcelParser
 from src.rules_realtime import VALID_REALTIME_TIMES, generate_realtime_outputs
 from src.rules_t1 import generate_t1_outputs
@@ -281,6 +282,13 @@ def run_realtime(
         output_dir=paths["output_dir"],
         config=config,
     )
+    maybe_send_dingtalk_notification(
+        config=config,
+        logger=logger,
+        panel_path=panel_path,
+        mode="realtime",
+        time_point=args.time,
+    )
     logger.info("Realtime workbook created: %s", result_path)
     logger.info("Realtime execution panel created: %s", panel_path)
     return result_path
@@ -307,9 +315,35 @@ def run_t1(
         output_dir=paths["output_dir"],
         config=config,
     )
+    maybe_send_dingtalk_notification(
+        config=config,
+        logger=logger,
+        panel_path=panel_path,
+        mode="t1",
+        time_point=None,
+    )
     logger.info("T+1 workbook created: %s", result_path)
     logger.info("Now execution panel created: %s", panel_path)
     return result_path
+
+
+def maybe_send_dingtalk_notification(
+    *,
+    config: dict[str, Any],
+    logger: logging.Logger,
+    panel_path: Path,
+    mode: str,
+    time_point: str | None,
+) -> None:
+    """Send a DingTalk message when the local configuration enables it."""
+    notifier = DingtalkNotifier(config=config, logger=logger)
+    if not notifier.should_notify(mode):
+        return
+
+    try:
+        notifier.send_panel_file(panel_path=panel_path, mode=mode, time_point=time_point)
+    except Exception:
+        logger.exception("DingTalk notification failed: %s", panel_path)
 
 
 def load_latest_history_snapshot(history_dir: Path, logger: logging.Logger):
@@ -458,7 +492,10 @@ def main() -> None:
     args = parse_cli_args()
 
     if args.mode == "ui":
-        from src.ui import launch_ui
+        try:
+            from src.ui_qt import launch_ui
+        except ImportError:
+            from src.ui import launch_ui
 
         launch_ui()
         return

@@ -4,4 +4,5 @@ openpyxl>=3.1.0
 PyYAML>=6.0.0
 browser-cookie3>=0.19.1
 websocket-client>=1.8.0
+PySide6>=6.8.0
 pyinstaller>=6.11.0

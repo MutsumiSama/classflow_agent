@@ -21,12 +21,12 @@ def build_execution_panel_config() -> dict:
             "time_configs": {
                 "19:05": {
                     "target_sheet": "unattended",
-                    "audience": "未到课学生（已排除请假、自主学习）",
+                    "audience": "未到课学生",
                     "message": "第一轮提醒文案",
                 },
                 "19:20": {
                     "target_sheet": "unattended",
-                    "audience": "未到课学生（已排除请假、自主学习）",
+                    "audience": "未到课学生",
                     "message": "第二轮提醒文案",
                 },
                 "19:40": {
@@ -67,8 +67,8 @@ class ExecutionPanelTests(unittest.TestCase):
         sheets = {
             "unattended": pd.DataFrame(
                 [
-                    {"student_id": "12345", "student_name": "张三"},
-                    {"student_id": "23456", "student_name": "李四"},
+                    {"student_id": "12345", "student_name": "张三", "parent_contact": "138xxxx"},
+                    {"student_id": "23456", "student_name": "李四", "parent_contact": "139xxxx"},
                 ]
             )
         }
@@ -78,6 +78,10 @@ class ExecutionPanelTests(unittest.TestCase):
         self.assertIn("12345\n23456", panel_text)
         self.assertNotIn("12345,23456", panel_text)
         self.assertIn("第一轮提醒文案", panel_text)
+        self.assertIn("【学生列表】", panel_text)
+        self.assertIn("12345 | 张三 | 138xxxx", panel_text)
+        self.assertIn("23456 | 李四 | 139xxxx", panel_text)
+        self.assertNotIn("已排除请假、自主学习", panel_text)
 
     def test_render_execution_panel_includes_phone_followup_section(self) -> None:
         """19:40 panel should include phone follow-up lines."""
@@ -170,6 +174,9 @@ class ExecutionPanelTests(unittest.TestCase):
         self.assertIn("张三 | 138xxxx | 已到课但仍未完课", panel_text)
         self.assertIn("【电话优先级名单】", panel_text)
         self.assertIn("张三 | 138xxxx | P1 | 未到课且未完课", panel_text)
+
+        self.assertIn("【课后跟进规则】", panel_text)
+        self.assertIn("电话优先级 P1", panel_text)
 
     def test_export_now_panel_writes_expected_file_name(self) -> None:
         """Now panel should be written to a stable output path."""

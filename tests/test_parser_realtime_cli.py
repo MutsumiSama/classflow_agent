@@ -107,6 +107,54 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(parsed_df.loc[0, "followup_record"], "正常跟进")
 
 
+    def test_parse_accepts_count_based_attendance_and_completion_columns(self) -> None:
+        """Numeric count columns should be usable for attendance/completion detection."""
+        config = {
+            "parser": {
+                "sheet_name": 0,
+                "fail_on_missing_required_fields": True,
+                "required_standard_fields": [
+                    "student_name",
+                    "attendance_status",
+                    "completion_status",
+                ],
+                "field_mapping": {
+                    "student_name": ["孩子姓名"],
+                    "student_id": ["用户ID"],
+                    "attendance_status": ["到课次数"],
+                    "completion_status": ["完课次数"],
+                },
+                "passthrough_field_mapping": {},
+                "boolean_rules": {
+                    "attended_keywords": ["到课"],
+                    "not_attended_keywords": ["未到课"],
+                    "completed_keywords": ["完课"],
+                    "not_completed_keywords": ["未完课"],
+                    "leave_keywords": ["请假"],
+                    "self_study_keywords": ["自主学习"],
+                },
+            }
+        }
+        parser = ExcelParser(config)
+
+        df = pd.DataFrame(
+            [
+                {"孩子姓名": "Alice", "用户ID": "1001", "到课次数": 4, "完课次数": 3},
+                {"孩子姓名": "Bob", "用户ID": "1002", "到课次数": 0, "完课次数": 0},
+            ]
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            excel_path = Path(temp_dir) / "parser_count_test.xlsx"
+            df.to_excel(excel_path, index=False)
+            parsed_df = parser.parse(excel_path)
+
+        self.assertTrue(bool(parsed_df.loc[0, "is_attended"]))
+        self.assertTrue(bool(parsed_df.loc[0, "is_completed"]))
+        self.assertFalse(bool(parsed_df.loc[1, "is_attended"]))
+        self.assertFalse(bool(parsed_df.loc[1, "is_completed"]))
+
+
 class RealtimeRuleTests(unittest.TestCase):
     """Realtime rule behavior tests."""
 

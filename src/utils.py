@@ -145,7 +145,7 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
 
 def validate_config_shape(config: dict[str, Any]) -> None:
     """Validate that key config sections remain mappings after merge."""
-    for section_name in ["project", "crm", "parser", "paths", "export", "logging"]:
+    for section_name in ["project", "crm", "parser", "paths", "export", "logging", "dingtalk"]:
         section_value = config.get(section_name, {})
         if not isinstance(section_value, dict):
             raise ValueError(

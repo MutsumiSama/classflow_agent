@@ -150,6 +150,22 @@ class CRMApiClientPayloadTests(unittest.TestCase):
         self.assertEqual(realtime_override["course_ids"], [9337])
         self.assertEqual(now_override["course_ids"], [9337, 9338])
 
+    def test_export_url_keeps_course_detail_path(self) -> None:
+        config = {
+            "crm": {
+                "export_url": "https://api-codecamp-crm.codemao.cn/annual/class/course-detail/export",
+                "cookie": "cookie=value",
+                "default_payload": {"term_id": 1, "class_id": 2, "course_ids": [3]},
+            }
+        }
+
+        client = CRMApiClient(config=config, raw_dir=Path("."))
+
+        self.assertEqual(
+            client.export_url,
+            "https://api-codecamp-crm.codemao.cn/annual/class/course-detail/export",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

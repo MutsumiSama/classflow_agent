@@ -7,6 +7,18 @@ from typing import Any
 import pandas as pd
 
 
+def describe_t1_rules() -> list[str]:
+    """Return a concise teacher-facing summary of the T+1 follow-up rules."""
+    return [
+        "本周未完成目标名单：筛选当前仍未完课的学生。",
+        "连续未完课名单：最近两次快照都未完课，优先按 student_id，缺失时回退 student_name 匹配。",
+        "电话优先级 P1：未到课且未完课。",
+        "电话优先级 P2：已到课但未完课。",
+        "电话优先级 P3：自主学习，需确认当前进度。",
+        "电话优先级 P4：请假或常规补充跟进。",
+    ]
+
+
 def generate_t1_outputs(
     df: pd.DataFrame,
     config: dict[str, Any] | None = None,

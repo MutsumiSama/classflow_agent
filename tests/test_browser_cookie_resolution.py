@@ -7,7 +7,12 @@ import unittest
 from unittest.mock import patch
 
 from src.api_client import CRMApiClient
-from src.browser_cookie import capture_export_payload_from_debug_port, normalize_captured_payload
+from src.browser_cookie import (
+    _create_page_target_websocket_url,
+    _install_export_capture_hooks,
+    capture_export_payload_from_debug_port,
+    normalize_captured_payload,
+)
 
 
 class BrowserCookieResolutionTests(unittest.TestCase):
@@ -67,6 +72,34 @@ class BrowserCookieResolutionTests(unittest.TestCase):
             payload = capture_export_payload_from_debug_port(["crm.codemao.cn"])
 
         self.assertEqual(payload, {"term_id": 1})
+
+    def test_install_export_capture_hooks_matches_export_paths(self) -> None:
+        with patch("src.browser_cookie._evaluate_debug_expression") as evaluate_mock:
+            _install_export_capture_hooks(unittest.mock.Mock())
+
+        expression = str(evaluate_mock.call_args.args[1])
+        self.assertIn('"/export"', expression)
+        self.assertIn("/annual/class/course-detail/export", expression)
+        self.assertIn("/annual/class/overview/export", expression)
+
+    def test_create_page_target_websocket_url_returns_created_target_ws(self) -> None:
+        fake_browser_socket = unittest.mock.Mock()
+
+        response_one = unittest.mock.Mock()
+        response_one.__enter__ = lambda s: s
+        response_one.__exit__ = lambda s, *args: None
+        response_one.read.return_value = b'[{"id":"target-1","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/page/target-1"}]'
+
+        with (
+            patch("src.browser_cookie._get_debugger_websocket_url", return_value="ws://browser"),
+            patch("src.browser_cookie.websocket.create_connection", return_value=fake_browser_socket),
+            patch("src.browser_cookie._send_debug_command", return_value={"targetId": "target-1"}) as mock_send,
+            patch("src.browser_cookie.urllib.request.urlopen", return_value=response_one),
+        ):
+            websocket_url = _create_page_target_websocket_url(9222, "https://example.com/page")
+
+        mock_send.assert_called()
+        self.assertEqual(websocket_url, "ws://127.0.0.1:9222/devtools/page/target-1")
 
 
 if __name__ == "__main__":

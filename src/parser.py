@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -117,7 +118,10 @@ class ExcelParser:
                 result[field] = pd.Series([None] * len(result), index=result.index, dtype="object")
                 continue
 
-            result[field] = result[field].apply(self._normalize_text_value)
+            if field == "parent_contact":
+                result[field] = result[field].apply(self._sanitize_parent_contact)
+            else:
+                result[field] = result[field].apply(self._normalize_text_value)
 
         return result
 
@@ -221,6 +225,11 @@ class ExcelParser:
         if not normalized_keywords:
             return pd.Series([False] * row_count, index=series.index, dtype=bool)
 
+        numeric_series = pd.to_numeric(series, errors="coerce")
+        non_empty_mask = series.notna() & (series.astype(str).str.strip() != "")
+        if non_empty_mask.any() and numeric_series[non_empty_mask].notna().all():
+            return (numeric_series.fillna(0) > 0).astype(bool)
+
         text_series = series.fillna("").astype(str)
         return text_series.apply(
             lambda value: self._match_keywords(
@@ -237,6 +246,17 @@ class ExcelParser:
 
         text = str(value).strip()
         return text or None
+
+    def _sanitize_parent_contact(self, value: Any) -> str | None:
+        """Trim CRM-masked phone values so junk suffixes like base64 tails are not shown."""
+        normalized = self._normalize_text_value(value)
+        if not normalized:
+            return None
+
+        match = re.match(r"^([0-9*\\-]{7,})", normalized)
+        if match:
+            return match.group(1)
+        return normalized
 
     def _match_keywords(
         self,

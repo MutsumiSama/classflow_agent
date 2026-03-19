@@ -118,10 +118,12 @@ parser:
       - "直播到课与否"
       - "到课状态"
       - "出勤状态"
+      - "到课次数"
     completion_status:
       - "完课"
       - "完课状态"
       - "课程完成状态"
+      - "完课次数"
     leave_reason:
       - "请假原因"
       - "缺勤原因"
@@ -198,11 +200,11 @@ execution_panel:
   time_configs:
     "19:05":
       target_sheet: "unattended"
-      audience: "未到课学生（已排除请假、自主学习）"
+      audience: "未到课学生"
       message: "家长您好，孩子今晚课程已经开始了，目前还未进入课堂，麻烦提醒孩子尽快上线，如有特殊情况请及时告知，谢谢。"
     "19:20":
       target_sheet: "unattended"
-      audience: "未到课学生（已排除请假、自主学习）"
+      audience: "未到课学生"
       message: "家长您好，孩子今晚课程已经开始一段时间了，目前仍未进入课堂，麻烦提醒孩子尽快上线，如有特殊情况请及时告知，谢谢。"
     "19:40":
       target_sheet: "phone_followup_19_40"
@@ -220,4 +222,13 @@ logging:
   level: "INFO"
   file_name: "app.log"
   format: "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+
+dingtalk:
+  enabled: false
+  webhook: ""
+  keyword: "classflow"
+  timeout_seconds: 10
+  notify_modes:
+    realtime: true
+    t1: true
 
