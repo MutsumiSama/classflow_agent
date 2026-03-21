@@ -1097,6 +1097,53 @@ class ClassflowQtWindow(QMainWindow):
         self.tech_details_panel.setVisible(not visible)
         self.tech_toggle_button.setText("▼ 技术参数" if not visible else "▶ 技术参数")
 
+    def _toggle_study_details(self) -> None:
+        """Show or hide the after-class study parameter section."""
+        visible = self.study_details_panel.isVisible()
+        self.study_details_panel.setVisible(not visible)
+        self.study_toggle_button.setText("▼ 学情参数配置" if not visible else "▶ 学情参数配置")
+
+    def _serialize_class_term_anchors(self) -> str:
+        """Convert configured anchor students into editor text."""
+        study_config = self.config.get("study_sheet", {})
+        if not isinstance(study_config, dict):
+            return ""
+
+        anchor_items = study_config.get("class_term_anchors", [])
+        if not isinstance(anchor_items, list):
+            return ""
+
+        lines: list[str] = []
+        for item in anchor_items:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label", "")).strip()
+            student_ids = item.get("student_ids") or item.get("student_id") or []
+            if not isinstance(student_ids, list):
+                student_ids = [student_ids]
+            clean_ids = [str(value).strip() for value in student_ids if str(value).strip()]
+            if label and clean_ids:
+                lines.append(f"{label} = {', '.join(clean_ids)}")
+        return "\n".join(lines)
+
+    def _parse_class_term_anchors_text(self) -> list[dict[str, Any]]:
+        """Parse one-line anchor config text into study sheet config entries."""
+        lines = self.study_anchor_editor.toPlainText().splitlines()
+        anchor_items: list[dict[str, Any]] = []
+        for raw_line in lines:
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                continue
+            label_part, ids_part = line.split("=", 1)
+            label = label_part.strip()
+            student_ids = [value.strip() for value in ids_part.split(",") if value.strip()]
+            if not label or not student_ids:
+                continue
+            anchor_items.append({"label": label, "student_ids": student_ids})
+        return anchor_items
+
     def _select_tab(self, tab_name: str) -> None:
         """Switch the top tab highlight and scroll to the related section."""
         self._apply_active_tab(tab_name)
@@ -1214,6 +1261,8 @@ class ClassflowQtWindow(QMainWindow):
         self.first_message_input.setPlainText(_get_stage_message_from_config(self.config, "first"))
         self.second_message_input.setPlainText(_get_stage_message_from_config(self.config, "second"))
         self.final_message_input.setPlainText(_get_stage_message_from_config(self.config, "final"))
+        if hasattr(self, "study_anchor_editor"):
+            self.study_anchor_editor.setPlainText(self._serialize_class_term_anchors())
 
     def _refresh_profiles(self, preferred_profile: str | None = None) -> None:
         browser = self.browser_combo.currentText().strip() or "chrome"
@@ -1411,6 +1460,9 @@ class ClassflowQtWindow(QMainWindow):
         notify_modes["realtime"] = True
         notify_modes["t1"] = True
 
+        study_sheet_config = _ensure_mapping(secrets, "study_sheet")
+        study_sheet_config["class_term_anchors"] = self._parse_class_term_anchors_text()
+
         save_yaml_mapping(self.secrets_path, secrets)
 
     def _load_or_create_secrets(self) -> dict[str, Any]:
@@ -1582,9 +1634,14 @@ class ClassflowQtWindow(QMainWindow):
             timeout_seconds=90,
             cancel_check=lambda: self._payload_capture_cancel_requested,
         )
+        cookie_header = load_cookie_header_from_debug_port(domains, port=port)
+        if not cookie_header:
+            raise RuntimeError("????????????????????? CRM ?????????")
+
 
         secrets = self._load_or_create_secrets()
         crm_config = _ensure_mapping(secrets, "crm")
+        crm_config["cookie"] = cookie_header
         mode_payloads = _ensure_mapping(crm_config, "mode_payload_overrides")
         mode_payloads[mode] = context["payload"]
         ui_display = _ensure_mapping(crm_config, "ui_display")
@@ -1608,6 +1665,7 @@ class ClassflowQtWindow(QMainWindow):
             "mode": mode,
             "page_url": page_url,
             "class_page_title": class_page_title,
+            "cookie_length": len(cookie_header),
         }
 
     def _handle_payload_capture_success(self, result: object) -> None:
@@ -1619,6 +1677,9 @@ class ClassflowQtWindow(QMainWindow):
             self._append_log(f"已自动更新班级页地址：{page_url}")
         if mode:
             self._append_log(f"已抓取并保存 {mode} 导出参数。")
+        cookie_length = int(payload.get("cookie_length", 0) or 0)
+        if cookie_length:
+            self._append_log(f"???????????? {cookie_length}?")
         self._refresh_from_disk()
         self._append_log("班级设置记录完成。")
         QMessageBox.information(self, "抓取成功", "已保存当前导出参数，并自动记录班级页地址。")
@@ -3041,11 +3102,33 @@ class ClassflowQtWindow(QMainWindow):
         layout.addWidget(self.export_study_report_button, 1, 1, 1, 1)
 
         self.teacher_notes_button = self._secondary_button("打开备注表", self._open_teacher_notes)
-        self.teacher_notes_button.setVisible(False)
+        layout.addWidget(self.teacher_notes_button, 1, 2, 1, 1)
+
+        self.study_toggle_button = self._utility_button("▶ 学情参数配置", self._toggle_study_details)
+        layout.addWidget(self.study_toggle_button, 2, 0, 1, 2)
+
+        self.study_details_panel = QFrame()
+        self.study_details_panel.setObjectName("statusCard")
+        details_layout = QVBoxLayout(self.study_details_panel)
+        details_layout.setContentsMargins(14, 14, 14, 14)
+        details_layout.setSpacing(8)
+
+        study_hint = QLabel("每行填写一条锚点学生：标签 = 学生ID1, 学生ID2")
+        study_hint.setObjectName("hintText")
+        study_hint.setWordWrap(True)
+        details_layout.addWidget(study_hint)
+
+        self.study_anchor_editor = QPlainTextEdit()
+        self.study_anchor_editor.setPlaceholderText("例如：C03068 / 周五晚 = 2001, 2002")
+        self.study_anchor_editor.setMinimumHeight(92)
+        self.study_anchor_editor.setMaximumHeight(120)
+        details_layout.addWidget(self.study_anchor_editor)
+        self.study_details_panel.setVisible(False)
+        layout.addWidget(self.study_details_panel, 3, 0, 1, 3)
+
         self.study_sheet_status_label = QLabel("课后学情：尚未导出学情表")
         self.study_sheet_status_label.setObjectName("techText")
-        self.study_sheet_status_label.setVisible(False)
-        layout.addWidget(self.study_sheet_status_label, 2, 0, 1, 3)
+        layout.addWidget(self.study_sheet_status_label, 4, 0, 1, 3)
         return group
 
     def _build_log_group(self) -> QGroupBox:

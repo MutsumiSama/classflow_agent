@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from datetime import datetime, timedelta
@@ -15,7 +16,7 @@ import pandas as pd
 from src.parser import ExcelParser
 
 
-NOTE_COLUMNS = ["用户ID", "请假情况", "未到课原因", "请假原因", "备注", "更新时间"]
+NOTE_COLUMNS = ["用户ID", "姓名", "请假情况", "未到课原因", "请假原因", "备注"]
 FINAL_COLUMNS = [
     "用户ID",
     "姓名",
@@ -139,17 +140,27 @@ def create_study_sheet_report(
     """Read one or more CRM exports and build the final merged study sheet workbook."""
     source_files = _normalize_export_files(export_file=export_file, export_files=export_files)
     archived_paths = [_archive_export_file(source_file, project_root) for source_file in source_files]
-    auto_df = build_auto_study_sheet_dataframe_from_files(
-        archived_paths,
-        config=config,
-        class_term_labels=class_term_labels,
-    )
+    label_list = [str(label).strip() for label in class_term_labels] if class_term_labels else []
+    section_frames: list[pd.DataFrame] = []
+    for index, file_path in enumerate(archived_paths):
+        label = label_list[index] if index < len(label_list) else None
+        frame = build_auto_study_sheet_dataframe(file_path, config=config, class_term_label=label)
+        if frame.empty:
+            continue
+        section_frames.append(frame)
+
+    if section_frames:
+        auto_df = pd.concat(section_frames, ignore_index=True)
+    else:
+        auto_df = pd.DataFrame(columns=FINAL_COLUMNS[:12])
+
     notes_path = get_teacher_notes_path(project_root)
     notes_df = ensure_teacher_notes(notes_path)
     notes_df = sync_teacher_notes(notes_df=notes_df, auto_df=auto_df, notes_path=notes_path)
     final_df = merge_study_sheet(auto_df=auto_df, notes_df=notes_df)
     output_path = get_study_sheet_output_path(project_root)
-    final_df.to_excel(output_path, index=False)
+    export_df = _insert_blank_rows_between_sections(final_df, [len(frame) for frame in section_frames])
+    export_df.to_excel(output_path, index=False)
     return {
         "source_path": archived_paths[-1],
         "source_paths": archived_paths,
@@ -363,7 +374,6 @@ def build_auto_study_sheet_dataframe_from_files(
     if user_id_column in combined_df.columns:
         combined_df[user_id_column] = combined_df[user_id_column].fillna("").astype(str).str.strip()
         combined_df = combined_df[combined_df[user_id_column] != ""]
-        combined_df = combined_df.drop_duplicates(subset=[user_id_column], keep="last")
     return combined_df[FINAL_COLUMNS[:12]].fillna("")
 
 
@@ -384,6 +394,7 @@ def build_auto_study_sheet_dataframe(
     working_df["_group_key"] = working_df["student_id"]
     empty_id_mask = working_df["_group_key"] == ""
     working_df.loc[empty_id_mask, "_group_key"] = "name:" + working_df.loc[empty_id_mask, "student_name"]
+    working_df = _merge_export_overview_metrics(working_df, file_path)
 
     for bool_field in ["is_attended", "is_completed", "is_leave", "is_self_study"]:
         working_df[bool_field] = working_df.get(bool_field, False).fillna(False).astype(bool)
@@ -459,8 +470,9 @@ def _archive_followup_csv_file(source_path: Path, project_root: Path) -> Path:
     if source_path.parent == archive_dir:
         return source_path
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    target_path = archive_dir / f"followup_import_{timestamp}{source_path.suffix.lower() or '.csv'}"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    safe_stem = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", source_path.stem).strip("_") or "followup"
+    target_path = archive_dir / f"followup_import_{timestamp}_{safe_stem}{source_path.suffix.lower() or '.csv'}"
     shutil.copy2(source_path, target_path)
     return target_path
 
@@ -650,7 +662,7 @@ def _normalize_export_files(
 
 
 def ensure_teacher_notes(notes_path: Path) -> pd.DataFrame:
-    """Load or create the teacher notes workbook using the fixed schema."""
+    """Load or create the teacher notes workbook while preserving custom columns."""
     notes_path.parent.mkdir(parents=True, exist_ok=True)
     if not notes_path.exists():
         empty_df = pd.DataFrame(columns=NOTE_COLUMNS)
@@ -658,11 +670,18 @@ def ensure_teacher_notes(notes_path: Path) -> pd.DataFrame:
         return empty_df
 
     notes_df = pd.read_excel(notes_path, dtype="object").fillna("")
+    changed = False
     for column in NOTE_COLUMNS:
         if column not in notes_df.columns:
             notes_df[column] = ""
-    notes_df = notes_df[NOTE_COLUMNS].copy()
+            changed = True
     notes_df["用户ID"] = notes_df["用户ID"].astype(str).str.strip()
+    preferred_columns = NOTE_COLUMNS + [column for column in notes_df.columns if column not in NOTE_COLUMNS]
+    if list(notes_df.columns) != preferred_columns:
+        notes_df = notes_df[preferred_columns].copy()
+        changed = True
+    if changed:
+        notes_df.to_excel(notes_path, index=False)
     return notes_df
 
 
@@ -671,7 +690,15 @@ def sync_teacher_notes(*, notes_df: pd.DataFrame, auto_df: pd.DataFrame, notes_p
     working_notes = notes_df.copy()
     if "用户ID" not in working_notes.columns:
         working_notes["用户ID"] = ""
+    if "姓名" not in working_notes.columns:
+        working_notes["姓名"] = ""
     working_notes["用户ID"] = working_notes["用户ID"].fillna("").astype(str).str.strip()
+
+    name_lookup = {
+        str(row.get("用户ID", "")).strip(): str(row.get("姓名", "")).strip()
+        for _, row in auto_df.fillna("").iterrows()
+        if str(row.get("用户ID", "")).strip()
+    }
 
     existing_ids = {value for value in working_notes["用户ID"].tolist() if value}
     new_ids = [
@@ -681,36 +708,84 @@ def sync_teacher_notes(*, notes_df: pd.DataFrame, auto_df: pd.DataFrame, notes_p
     ]
 
     if new_ids:
+        all_columns = list(working_notes.columns)
         appended_df = pd.DataFrame(
             [
                 {
+                    **{column: "" for column in all_columns},
                     "用户ID": user_id,
-                    "请假情况": "",
-                    "未到课原因": "",
-                    "请假原因": "",
-                    "备注": "",
-                    "更新时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "姓名": name_lookup.get(user_id, ""),
                 }
                 for user_id in new_ids
             ]
         )
         working_notes = pd.concat([working_notes, appended_df], ignore_index=True)
 
+    missing_name_mask = working_notes["姓名"].fillna("").astype(str).str.strip() == ""
+    working_notes.loc[missing_name_mask, "姓名"] = (
+        working_notes.loc[missing_name_mask, "用户ID"].map(name_lookup).fillna("")
+    )
+
     working_notes = working_notes.drop_duplicates(subset=["用户ID"], keep="first")
-    working_notes = working_notes[NOTE_COLUMNS].copy()
+    preferred_columns = NOTE_COLUMNS + [column for column in working_notes.columns if column not in NOTE_COLUMNS]
+    working_notes = working_notes[preferred_columns].copy()
     working_notes.to_excel(notes_path, index=False)
     return working_notes
 
 
 def merge_study_sheet(*, auto_df: pd.DataFrame, notes_df: pd.DataFrame) -> pd.DataFrame:
     """Merge automatic analysis data with teacher-maintained notes."""
-    merge_notes = notes_df[NOTE_COLUMNS].copy()
-    merge_notes = merge_notes.drop_duplicates(subset=["用户ID"], keep="first")
-    final_df = auto_df.merge(merge_notes, on="用户ID", how="left")
-    for column in FINAL_COLUMNS:
+    key_column = NOTE_COLUMNS[0]
+    remark_column = NOTE_COLUMNS[-1]
+    final_columns = list(FINAL_COLUMNS)
+
+    merge_notes = notes_df.copy()
+    if key_column not in merge_notes.columns:
+        merge_notes[key_column] = ""
+    merge_notes = merge_notes.drop_duplicates(subset=[key_column], keep="first")
+
+    pre_remark_columns = [column for column in ["请假情况", "未到课原因", "请假原因"] if column in merge_notes.columns]
+    note_tail_columns: list[str] = []
+    if remark_column in merge_notes.columns:
+        remark_index = list(merge_notes.columns).index(remark_column)
+        note_tail_columns = [
+            column
+            for column in merge_notes.columns[remark_index:]
+            if column != key_column and column != "更新时间"
+        ]
+
+    merge_columns = [key_column] + pre_remark_columns + note_tail_columns
+    final_df = auto_df.merge(merge_notes[merge_columns], on=key_column, how="left")
+    for column in final_columns:
         if column not in final_df.columns:
             final_df[column] = ""
-    return final_df[FINAL_COLUMNS].fillna("")
+    if not note_tail_columns:
+        return final_df[final_columns].fillna("")
+
+    final_remark_index = final_columns.index(remark_column)
+    output_columns = final_columns[:final_remark_index] + note_tail_columns
+    for column in output_columns:
+        if column not in final_df.columns:
+            final_df[column] = ""
+    return final_df[output_columns].fillna("")
+
+
+def _insert_blank_rows_between_sections(final_df: pd.DataFrame, section_lengths: list[int]) -> pd.DataFrame:
+    """Append one blank row between selected export sections for easier manual reading."""
+    if final_df.empty or not section_lengths:
+        return final_df
+
+    sections: list[pd.DataFrame] = []
+    start = 0
+    valid_lengths = [length for length in section_lengths if length > 0]
+    for index, length in enumerate(valid_lengths):
+        end = start + length
+        sections.append(final_df.iloc[start:end].copy())
+        if index < len(valid_lengths) - 1:
+            sections.append(pd.DataFrame([{column: "" for column in final_df.columns}]))
+        start = end
+
+    return pd.concat(sections, ignore_index=True)
 
 
 def _candidate_export_dirs(project_root: Path) -> list[Path]:
@@ -746,14 +821,81 @@ def _archive_export_file(source_path: Path, project_root: Path) -> Path:
     if source_path.parent == archive_dir:
         return source_path
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    target_path = archive_dir / f"crm_study_export_{timestamp}{source_path.suffix.lower() or '.xlsx'}"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    safe_stem = re.sub(r"[^\w\u4e00-\u9fff-]+", "_", source_path.stem).strip("_") or "crm_export"
+    target_path = archive_dir / f"crm_study_export_{timestamp}_{safe_stem}{source_path.suffix.lower() or '.xlsx'}"
     shutil.copy2(source_path, target_path)
     return target_path
 
 
+def _normalize_anchor_values(value: Any) -> list[str]:
+    """Normalize one configured anchor field into a list of clean strings."""
+    if isinstance(value, (list, tuple, set)):
+        candidates = value
+    elif value is None:
+        candidates = []
+    else:
+        candidates = [value]
+    return [str(item).strip() for item in candidates if str(item).strip()]
+
+
+
+def _resolve_class_term_label_from_anchors(config: dict[str, Any], df: pd.DataFrame) -> str:
+    """Infer class label from configured anchor students when available."""
+    study_config = config.get("study_sheet", {})
+    if not isinstance(study_config, dict):
+        return ""
+
+    anchor_items = study_config.get("class_term_anchors", [])
+    if not isinstance(anchor_items, list):
+        return ""
+
+    student_ids = {
+        str(value).strip()
+        for value in df.get("student_id", pd.Series(dtype="object")).fillna("").astype(str).tolist()
+        if str(value).strip()
+    }
+    student_names = {
+        str(value).strip()
+        for value in df.get("student_name", pd.Series(dtype="object")).fillna("").astype(str).tolist()
+        if str(value).strip()
+    }
+
+    for item in anchor_items:
+        if not isinstance(item, dict):
+            continue
+        anchor_ids = set(_normalize_anchor_values(item.get("student_ids") or item.get("student_id")))
+        anchor_names = set(_normalize_anchor_values(item.get("student_names") or item.get("student_name")))
+        if not (anchor_ids or anchor_names):
+            continue
+        if not (student_ids & anchor_ids or student_names & anchor_names):
+            continue
+
+        label = str(item.get("label", "")).strip()
+        if label:
+            return label
+
+        class_name = str(item.get("class_name", "")).strip()
+        course_name = str(item.get("course_name", "")).strip()
+        class_time = str(item.get("class_time", "")).strip()
+        if class_name and course_name:
+            return f"{class_name} / {course_name}"
+        if class_name:
+            return class_name
+        if course_name:
+            return course_name
+        if class_time:
+            return class_time
+    return ""
+
+
+
 def _resolve_class_term_label(config: dict[str, Any], df: pd.DataFrame) -> str:
     """Build a teacher-facing class/term label for the final workbook."""
+    anchor_label = _resolve_class_term_label_from_anchors(config, df)
+    if anchor_label:
+        return anchor_label
+
     crm_config = config.get("crm", {})
     ui_display = crm_config.get("ui_display", {}) if isinstance(crm_config, dict) else {}
     summary = {}
@@ -777,6 +919,112 @@ def _resolve_class_term_label(config: dict[str, Any], df: pd.DataFrame) -> str:
     return class_times or "-"
 
 
+def _merge_export_overview_metrics(working_df: pd.DataFrame, file_path: Path) -> pd.DataFrame:
+    """Attach count-oriented overview metrics from the raw CRM export when available."""
+    result = working_df.copy()
+    for field in ["_raw_attended_count", "_raw_completed_count", "_raw_target_count"]:
+        if field not in result.columns:
+            result[field] = pd.Series([pd.NA] * len(result), index=result.index, dtype="object")
+
+    overview_df = _read_export_overview_metrics(file_path)
+    if overview_df.empty:
+        return result
+
+    result = result.merge(overview_df, on="_group_key", how="left", suffixes=("", "_overview"))
+    for field in ["_raw_attended_count", "_raw_completed_count", "_raw_target_count"]:
+        overview_field = f"{field}_overview"
+        if overview_field in result.columns:
+            result[field] = result[overview_field].where(result[overview_field].notna(), result[field])
+            result = result.drop(columns=[overview_field])
+    return result
+
+
+def _read_export_overview_metrics(file_path: Path) -> pd.DataFrame:
+    """Read overview-style attendance/completion counts directly from the raw export file."""
+    raw_df = pd.read_excel(file_path, dtype="object").fillna("")
+    if raw_df.empty:
+        return pd.DataFrame(columns=["_group_key", "_raw_attended_count", "_raw_completed_count", "_raw_target_count"])
+
+    raw_df.columns = [str(column).replace("\r", "").replace("\n", "").strip() for column in raw_df.columns]
+    user_id_column = _find_export_column(raw_df.columns, ["用户ID"])
+    student_name_column = _find_export_column(raw_df.columns, ["孩子姓名", "姓名"])
+    if not user_id_column and not student_name_column:
+        return pd.DataFrame(columns=["_group_key", "_raw_attended_count", "_raw_completed_count", "_raw_target_count"])
+
+    metrics_df = pd.DataFrame(index=raw_df.index)
+    if user_id_column:
+        metrics_df["_group_key"] = raw_df[user_id_column].fillna("").astype(str).str.strip()
+    else:
+        metrics_df["_group_key"] = pd.Series([""] * len(raw_df), index=raw_df.index, dtype="object")
+
+    if student_name_column:
+        student_names = raw_df[student_name_column].fillna("").astype(str).str.strip()
+        empty_id_mask = metrics_df["_group_key"] == ""
+        metrics_df.loc[empty_id_mask, "_group_key"] = "name:" + student_names.loc[empty_id_mask]
+
+    metrics_df = metrics_df[metrics_df["_group_key"] != ""].copy()
+    if metrics_df.empty:
+        return pd.DataFrame(columns=["_group_key", "_raw_attended_count", "_raw_completed_count", "_raw_target_count"])
+
+    attended_column = _find_export_column(raw_df.columns, ["到课次数"])
+    completed_column = _find_export_column(raw_df.columns, ["完课次数"])
+    progress_column = _find_export_column(raw_df.columns, ["课程进度"])
+
+    if attended_column:
+        metrics_df["_raw_attended_count"] = raw_df[attended_column].apply(_coerce_int)
+    if completed_column:
+        metrics_df["_raw_completed_count"] = raw_df[completed_column].apply(_coerce_int)
+    if progress_column:
+        metrics_df["_raw_target_count"] = raw_df[progress_column].apply(_extract_target_count_from_progress)
+
+    aggregate_rules = {
+        column: "max"
+        for column in ["_raw_attended_count", "_raw_completed_count", "_raw_target_count"]
+        if column in metrics_df.columns
+    }
+    if not aggregate_rules:
+        return pd.DataFrame(columns=["_group_key", "_raw_attended_count", "_raw_completed_count", "_raw_target_count"])
+
+    return metrics_df.groupby("_group_key", as_index=False).agg(aggregate_rules)
+
+
+def _find_export_column(columns: list[str] | pd.Index, candidates: list[str]) -> str | None:
+    """Return the first matching raw export column name."""
+    normalized = {str(column).replace("\r", "").replace("\n", "").strip(): str(column) for column in columns}
+    for candidate in candidates:
+        key = str(candidate).replace("\r", "").replace("\n", "").strip()
+        if key in normalized:
+            return normalized[key]
+    return None
+
+
+def _extract_target_count_from_progress(value: Any) -> int:
+    """Infer the current lesson target count from progress text like ``4-4-混合运算``."""
+    text = str(value or "").strip()
+    if not text:
+        return 0
+    match = pd.Series([text]).astype(str).str.extract(r"^\s*(\d+)-(\d+)").iloc[0]
+    if match.notna().all():
+        return max(_coerce_int(match.iloc[0]), _coerce_int(match.iloc[1]))
+    number_match = pd.Series([text]).astype(str).str.extract(r"(\d+)").iloc[0, 0]
+    return _coerce_int(number_match)
+
+
+def _series_max_int(series: pd.Series | None) -> int:
+    """Return the max integer in one series, or ``0`` when absent."""
+    if series is None:
+        return 0
+    values = [_coerce_int(value) for value in series.tolist() if _coerce_int(value) >= 0]
+    return max(values) if values else 0
+
+
+def _series_has_non_empty_text(series: pd.Series | None) -> bool:
+    """Check whether a series contains at least one non-empty value."""
+    if series is None:
+        return False
+    return bool(series.fillna("").astype(str).str.strip().ne("").any())
+
+
 def _build_student_summary_row(
     *,
     group_df: pd.DataFrame,
@@ -790,18 +1038,38 @@ def _build_student_summary_row(
     if weekly_group.empty:
         weekly_group = sorted_group
 
-    absence_count = int((~sorted_group["is_attended"]).sum())
-    latest_completed_count = int(bool(latest_row.get("is_completed", False)))
-    weekly_completed_count = int(weekly_group["is_completed"].sum())
-    weekly_target_count = max(int(len(weekly_group)), 1)
-    weekly_target_done = weekly_completed_count >= weekly_target_count and bool(weekly_group["is_completed"].all())
+    raw_attended_count = _series_max_int(sorted_group.get("_raw_attended_count"))
+    raw_completed_count = _series_max_int(sorted_group.get("_raw_completed_count"))
+    raw_target_count = _series_max_int(sorted_group.get("_raw_target_count"))
+    has_overview_counts = raw_target_count > 0 or raw_attended_count > 0 or raw_completed_count > 0
+
+    if has_overview_counts:
+        absence_count = max(raw_target_count - raw_attended_count, 0) if raw_target_count > 0 else max(raw_completed_count - raw_attended_count, 0)
+        latest_completed_count = raw_completed_count
+        weekly_completed_count = raw_completed_count
+        weekly_target_count = max(raw_target_count, 1)
+        weekly_target_done = weekly_completed_count >= weekly_target_count
+    else:
+        absence_count = int((~sorted_group["is_attended"]).sum())
+        latest_completed_count = int(bool(latest_row.get("is_completed", False)))
+        weekly_completed_count = int(weekly_group["is_completed"].sum())
+        weekly_target_count = max(int(len(weekly_group)), 1)
+        weekly_target_done = weekly_completed_count >= weekly_target_count and bool(weekly_group["is_completed"].all())
 
     last_two = sorted_group.tail(2)
-    consecutive_absence = len(last_two) >= 2 and bool((~last_two["is_attended"]).all())
-    recent_exception = (not bool(latest_row.get("is_attended", False))) or (not bool(latest_row.get("is_completed", False)))
+    if has_overview_counts and not _series_has_non_empty_text(sorted_group.get("attendance_status")):
+        consecutive_absence = absence_count >= 2
+        recent_exception = absence_count > 0 or weekly_completed_count < weekly_target_count
+    else:
+        consecutive_absence = len(last_two) >= 2 and bool((~last_two["is_attended"]).all())
+        recent_exception = (not bool(latest_row.get("is_attended", False))) or (not bool(latest_row.get("is_completed", False)))
     any_leave = bool(sorted_group["is_leave"].any())
     any_self_study = bool(sorted_group["is_self_study"].any())
-    incomplete_count = int((~sorted_group["is_completed"]).sum())
+    incomplete_count = (
+        max(raw_target_count - raw_completed_count, 0)
+        if has_overview_counts and raw_target_count > 0
+        else int((~sorted_group["is_completed"]).sum())
+    )
 
     priority, risk_label, reason_parts = _resolve_priority(
         absence_count=absence_count,
