@@ -219,6 +219,12 @@ class CliParserTests(unittest.TestCase):
         self.assertEqual(args.time, "19:40")
         self.assertEqual(args.input_file, "data/raw/sample.xlsx")
 
+    def test_realtime_parser_accepts_custom_hhmm_time(self) -> None:
+        args = parse_cli_args(["realtime", "01:19"])
+
+        self.assertEqual(args.mode, "realtime")
+        self.assertEqual(args.time, "01:19")
+
     def test_subcommand_allows_common_arguments_before_mode(self) -> None:
         """Shared options should also work before the selected mode."""
         args = parse_cli_args(

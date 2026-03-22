@@ -16,7 +16,7 @@ import pandas as pd
 from src.parser import ExcelParser
 
 
-NOTE_COLUMNS = ["用户ID", "姓名", "请假情况", "未到课原因", "请假原因", "备注"]
+NOTE_COLUMNS = ["用户ID", "姓名", "学生班级", "回复情况或约定补课时间", "周五跟进", "周六跟进", "周日跟进", "备注"]
 FINAL_COLUMNS = [
     "用户ID",
     "姓名",
@@ -30,9 +30,11 @@ FINAL_COLUMNS = [
     "跟进原因",
     "触达方式",
     "电话优先级",
-    "请假情况",
-    "未到课原因",
-    "请假原因",
+    "学生班级",
+    "回复情况或约定补课时间",
+    "周五跟进",
+    "周六跟进",
+    "周日跟进",
     "备注",
 ]
 FOLLOWUP_OUTPUT_COLUMNS = [column for column in FINAL_COLUMNS if column not in {"上课时间", "触达方式"}]
@@ -671,11 +673,25 @@ def ensure_teacher_notes(notes_path: Path) -> pd.DataFrame:
 
     notes_df = pd.read_excel(notes_path, dtype="object").fillna("")
     changed = False
+    legacy_columns = ["请假情况", "未到课原因", "请假原因", "更新时间"]
+    reply_column = "回复情况或约定补课时间"
+    if reply_column not in notes_df.columns:
+        legacy_reply = pd.Series([""] * len(notes_df), dtype="object")
+        for legacy_column in ["请假情况", "未到课原因", "请假原因"]:
+            if legacy_column in notes_df.columns:
+                legacy_values = notes_df[legacy_column].fillna("").astype(str).str.strip()
+                legacy_reply = legacy_reply.where(legacy_reply.astype(str).str.strip() != "", legacy_values)
+        notes_df[reply_column] = legacy_reply
+        changed = True
     for column in NOTE_COLUMNS:
         if column not in notes_df.columns:
             notes_df[column] = ""
             changed = True
     notes_df["用户ID"] = notes_df["用户ID"].astype(str).str.strip()
+    removable_columns = [column for column in legacy_columns if column in notes_df.columns]
+    if removable_columns:
+        notes_df = notes_df.drop(columns=removable_columns)
+        changed = True
     preferred_columns = NOTE_COLUMNS + [column for column in notes_df.columns if column not in NOTE_COLUMNS]
     if list(notes_df.columns) != preferred_columns:
         notes_df = notes_df[preferred_columns].copy()
@@ -692,10 +708,17 @@ def sync_teacher_notes(*, notes_df: pd.DataFrame, auto_df: pd.DataFrame, notes_p
         working_notes["用户ID"] = ""
     if "姓名" not in working_notes.columns:
         working_notes["姓名"] = ""
+    if "学生班级" not in working_notes.columns:
+        working_notes["学生班级"] = ""
     working_notes["用户ID"] = working_notes["用户ID"].fillna("").astype(str).str.strip()
 
     name_lookup = {
         str(row.get("用户ID", "")).strip(): str(row.get("姓名", "")).strip()
+        for _, row in auto_df.fillna("").iterrows()
+        if str(row.get("用户ID", "")).strip()
+    }
+    class_lookup = {
+        str(row.get("用户ID", "")).strip(): str(row.get("班级 / 课期", "")).strip()
         for _, row in auto_df.fillna("").iterrows()
         if str(row.get("用户ID", "")).strip()
     }
@@ -715,6 +738,7 @@ def sync_teacher_notes(*, notes_df: pd.DataFrame, auto_df: pd.DataFrame, notes_p
                     **{column: "" for column in all_columns},
                     "用户ID": user_id,
                     "姓名": name_lookup.get(user_id, ""),
+                    "学生班级": class_lookup.get(user_id, ""),
                 }
                 for user_id in new_ids
             ]
@@ -724,6 +748,10 @@ def sync_teacher_notes(*, notes_df: pd.DataFrame, auto_df: pd.DataFrame, notes_p
     missing_name_mask = working_notes["姓名"].fillna("").astype(str).str.strip() == ""
     working_notes.loc[missing_name_mask, "姓名"] = (
         working_notes.loc[missing_name_mask, "用户ID"].map(name_lookup).fillna("")
+    )
+    missing_class_mask = working_notes["学生班级"].fillna("").astype(str).str.strip() == ""
+    working_notes.loc[missing_class_mask, "学生班级"] = (
+        working_notes.loc[missing_class_mask, "用户ID"].map(class_lookup).fillna("")
     )
 
     working_notes = working_notes.drop_duplicates(subset=["用户ID"], keep="first")
@@ -744,7 +772,7 @@ def merge_study_sheet(*, auto_df: pd.DataFrame, notes_df: pd.DataFrame) -> pd.Da
         merge_notes[key_column] = ""
     merge_notes = merge_notes.drop_duplicates(subset=[key_column], keep="first")
 
-    pre_remark_columns = [column for column in ["请假情况", "未到课原因", "请假原因"] if column in merge_notes.columns]
+    pre_remark_columns = [column for column in NOTE_COLUMNS[2:-1] if column in merge_notes.columns]
     note_tail_columns: list[str] = []
     if remark_column in merge_notes.columns:
         remark_index = list(merge_notes.columns).index(remark_column)

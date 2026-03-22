@@ -124,11 +124,12 @@ class StudySheetTests(unittest.TestCase):
                 [
                     {
                         "用户ID": "1001",
-                        "请假情况": "无",
-                        "未到课原因": "",
-                        "请假原因": "",
+                        "学生班级": "C03068 / 周五晚",
+                        "回复情况或约定补课时间": "已联系",
+                        "周五跟进": "",
+                        "周六跟进": "",
+                        "周日跟进": "",
                         "备注": "已跟进",
-                        "更新时间": "2026-03-19 10:00:00",
                     }
                 ]
             )
@@ -137,8 +138,8 @@ class StudySheetTests(unittest.TestCase):
             notes_df = ensure_teacher_notes(notes_path)
             auto_df = pd.DataFrame(
                 [
-                    {"用户ID": "1001", "姓名": "Alice"},
-                    {"用户ID": "1002", "姓名": "Bob"},
+                    {"用户ID": "1001", "姓名": "Alice", "班级 / 课期": "C03068 / 周五晚"},
+                    {"用户ID": "1002", "姓名": "Bob", "班级 / 课期": "C03078 / 周六午"},
                 ]
             )
 
@@ -148,6 +149,11 @@ class StudySheetTests(unittest.TestCase):
             self.assertIn("1002", merged_notes["用户ID"].tolist())
             self.assertEqual(list(merged_notes.columns[: len(NOTE_COLUMNS)]), NOTE_COLUMNS)
             self.assertEqual(merged_notes.loc[0, "姓名"], "Alice")
+            self.assertEqual(merged_notes.loc[0, "学生班级"], "C03068 / 周五晚")
+            self.assertEqual(
+                merged_notes.loc[merged_notes["用户ID"] == "1002", "学生班级"].iloc[0],
+                "C03078 / 周六午",
+            )
 
     def test_build_auto_study_sheet_dataframe_uses_anchor_student_to_infer_label(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -533,11 +539,12 @@ class StudySheetTests(unittest.TestCase):
             [
                 {
                     "用户ID": "1001",
-                    "请假情况": "",
-                    "未到课原因": "生病",
-                    "请假原因": "",
+                    "学生班级": "C03068 / 周五晚",
+                    "回复情况或约定补课时间": "家长回复周日补课",
+                    "周五跟进": "已私聊",
+                    "周六跟进": "",
+                    "周日跟进": "待确认",
                     "备注": "家长已回复",
-                    "更新时间": "2026-03-19 12:00:00",
                 }
             ]
         )
@@ -549,6 +556,8 @@ class StudySheetTests(unittest.TestCase):
             FINAL_COLUMNS,
         )
         self.assertEqual(final_df.loc[0, "备注"], "家长已回复")
+        self.assertEqual(final_df.loc[0, "学生班级"], "C03068 / 周五晚")
+        self.assertEqual(final_df.loc[0, "回复情况或约定补课时间"], "家长回复周日补课")
 
 
     def test_multi_export_report_appends_all_selected_exports(self) -> None:
@@ -712,7 +721,10 @@ class StudySheetTests(unittest.TestCase):
                         NOTE_COLUMNS[1]: "",
                         NOTE_COLUMNS[2]: "",
                         NOTE_COLUMNS[3]: "",
-                        NOTE_COLUMNS[4]: "已联系",
+                        NOTE_COLUMNS[4]: "已截图",
+                        NOTE_COLUMNS[5]: "",
+                        NOTE_COLUMNS[6]: "",
+                        NOTE_COLUMNS[7]: "已联系",
                         extra_column: "今晚能补课",
                     }
                 ]
@@ -721,7 +733,12 @@ class StudySheetTests(unittest.TestCase):
 
             synced = sync_teacher_notes(
                 notes_df=ensure_teacher_notes(notes_path),
-                auto_df=pd.DataFrame([{NOTE_COLUMNS[0]: "1001", NOTE_COLUMNS[1]: "Alice"}, {NOTE_COLUMNS[0]: "1002", NOTE_COLUMNS[1]: "Bob"}]),
+                auto_df=pd.DataFrame(
+                    [
+                        {NOTE_COLUMNS[0]: "1001", NOTE_COLUMNS[1]: "Alice", "班级 / 课期": "C03068 / 周五晚"},
+                        {NOTE_COLUMNS[0]: "1002", NOTE_COLUMNS[1]: "Bob", "班级 / 课期": "C03078 / 周六午"},
+                    ]
+                ),
                 notes_path=notes_path,
             )
 
@@ -733,6 +750,10 @@ class StudySheetTests(unittest.TestCase):
             self.assertEqual(
                 synced.loc[synced[NOTE_COLUMNS[0]] == "1002", extra_column].iloc[0],
                 "",
+            )
+            self.assertEqual(
+                synced.loc[synced[NOTE_COLUMNS[0]] == "1002", NOTE_COLUMNS[2]].iloc[0],
+                "C03078 / 周六午",
             )
 
     def test_merge_study_sheet_appends_note_columns_from_remark_rightward(self) -> None:
@@ -752,10 +773,12 @@ class StudySheetTests(unittest.TestCase):
                 {
                     NOTE_COLUMNS[0]: "1001",
                     NOTE_COLUMNS[1]: "Alice",
-                    NOTE_COLUMNS[2]: "否",
-                    NOTE_COLUMNS[3]: "",
-                    NOTE_COLUMNS[4]: "",
-                    NOTE_COLUMNS[5]: "备注A",
+                    NOTE_COLUMNS[2]: "C03068 / 周五晚",
+                    NOTE_COLUMNS[3]: "家长今晚补交作业",
+                    NOTE_COLUMNS[4]: "已发消息",
+                    NOTE_COLUMNS[5]: "",
+                    NOTE_COLUMNS[6]: "",
+                    NOTE_COLUMNS[7]: "备注A",
                     extra_columns[0]: "妈妈已回复",
                     extra_columns[1]: "周末继续跟",
                 }

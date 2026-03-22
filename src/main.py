@@ -15,7 +15,7 @@ from src.api_client import CRMApiClient
 from src.exporter import ExcelExporter
 from src.notifier_dingtalk import DingtalkNotifier
 from src.parser import ExcelParser
-from src.rules_realtime import VALID_REALTIME_TIMES, generate_realtime_outputs
+from src.rules_realtime import VALID_REALTIME_TIMES, generate_realtime_outputs, validate_realtime_time
 from src.rules_t1 import generate_t1_outputs
 from src.utils import (
     build_timestamp,
@@ -94,13 +94,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
     realtime_parser.add_argument(
         "time_point",
         nargs="?",
-        choices=REALTIME_TIME_CHOICES,
+        metavar="HH:MM",
         help="Realtime checkpoint",
     )
     realtime_parser.add_argument(
         "--time",
         dest="time_option",
-        choices=REALTIME_TIME_CHOICES,
+        metavar="HH:MM",
         help="Realtime checkpoint",
     )
 
@@ -419,14 +419,13 @@ def resolve_schedule_settings(
 
 def normalize_realtime_times(time_points: list[str] | tuple[str, ...]) -> list[str]:
     """Validate realtime checkpoints and return sorted unique values."""
-    invalid_times = [time_point for time_point in time_points if time_point not in VALID_REALTIME_TIMES]
-    if invalid_times:
-        raise ValueError(
-            f"Unsupported realtime schedule times: {invalid_times}. "
-            f"Allowed values: {sorted(VALID_REALTIME_TIMES)}"
-        )
+    normalized_items: list[str] = []
+    for time_point in time_points:
+        normalized = str(time_point).strip()
+        validate_realtime_time(normalized)
+        normalized_items.append(normalized)
 
-    return sorted(set(time_points), key=lambda item: int(item.replace(":", "")))
+    return sorted(set(normalized_items), key=lambda item: int(item.replace(":", "")))
 
 
 def build_pending_schedule_plan(

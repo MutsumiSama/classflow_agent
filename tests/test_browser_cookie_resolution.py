@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from src.api_client import CRMApiClient
 from src.browser_cookie import (
+    _build_debug_user_data_dir,
     _create_page_target_websocket_url,
+    _sync_debug_browser_bookmarks,
     _install_export_capture_hooks,
     capture_export_payload_from_debug_port,
+    launch_browser_remote_debugging,
     normalize_captured_payload,
 )
 
@@ -100,6 +104,78 @@ class BrowserCookieResolutionTests(unittest.TestCase):
 
         mock_send.assert_called()
         self.assertEqual(websocket_url, "ws://127.0.0.1:9222/devtools/page/target-1")
+
+    def test_shift_pool_import_brings_page_to_front_after_preparation(self) -> None:
+        fake_socket = unittest.mock.Mock()
+
+        with (
+            patch("src.browser_cookie._create_page_target_websocket_url", return_value="ws://page"),
+            patch("src.browser_cookie.websocket.create_connection", return_value=fake_socket),
+            patch("src.browser_cookie._send_debug_command") as send_mock,
+            patch(
+                "src.browser_cookie._evaluate_debug_expression",
+                side_effect=[
+                    "https://codecamp-crm.codemao.cn/layout/class-shift-pool",
+                    "complete",
+                    {"ok": True, "selected_count": 2, "qywx_clicked": True, "message_filled": True},
+                ],
+            ),
+        ):
+            from src.browser_cookie import automate_shift_pool_import_from_debug_port
+
+            automate_shift_pool_import_from_debug_port(ids=["1", "2"], message_text="hello", port=9222)
+
+        self.assertTrue(any(call.args[2] == "Page.bringToFront" for call in send_mock.call_args_list))
+
+    def test_sync_debug_browser_bookmarks_copies_regular_profile_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            source_root = temp_root / "source"
+            profile_dir = source_root / "Profile 7"
+            profile_dir.mkdir(parents=True)
+            (profile_dir / "Bookmarks").write_text('{"roots":{}}', encoding="utf-8")
+            (profile_dir / "Bookmarks.bak").write_text("backup", encoding="utf-8")
+
+            debug_root = temp_root / "debug"
+            _sync_debug_browser_bookmarks(
+                browser="chrome",
+                profile="Profile 7",
+                debug_user_data_dir=debug_root,
+                user_data_dir=source_root,
+            )
+
+            self.assertEqual((debug_root / "Profile 7" / "Bookmarks").read_text(encoding="utf-8"), '{"roots":{}}')
+            self.assertEqual((debug_root / "Profile 7" / "Bookmarks.bak").read_text(encoding="utf-8"), "backup")
+
+    def test_launch_debug_browser_syncs_bookmarks_before_start(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            source_root = temp_root / "source"
+            profile_dir = source_root / "Default"
+            profile_dir.mkdir(parents=True)
+            (profile_dir / "Bookmarks").write_text("bookmark-data", encoding="utf-8")
+
+            debug_root = temp_root / "debug"
+            fake_process = unittest.mock.Mock()
+
+            with (
+                patch("src.browser_cookie.find_browser_executable", return_value=Path("C:/Chrome/chrome.exe")),
+                patch("src.browser_cookie._build_debug_user_data_dir", return_value=debug_root),
+                patch("src.browser_cookie.get_user_data_dir", return_value=source_root),
+                patch("src.browser_cookie.subprocess.Popen", return_value=fake_process) as popen_mock,
+            ):
+                result = launch_browser_remote_debugging(
+                    browser="chrome",
+                    profile="Default",
+                    port=9333,
+                    start_url="https://example.com",
+                )
+
+            self.assertIs(result, fake_process)
+            self.assertEqual((debug_root / "Default" / "Bookmarks").read_text(encoding="utf-8"), "bookmark-data")
+            command = popen_mock.call_args.args[0]
+            self.assertIn("--profile-directory=Default", command)
+            self.assertIn(f"--user-data-dir={debug_root}", command)
 
 
 if __name__ == "__main__":

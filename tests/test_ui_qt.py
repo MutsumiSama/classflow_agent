@@ -284,6 +284,7 @@ class UiQtTests(unittest.TestCase):
                     "class_page_title": "开课中 / 260306期【周五】 / C03068",
                 },
             ),
+            patch("src.ui_qt.load_cookie_header_from_debug_port", return_value="foo=bar"),
             patch.object(window, "_load_or_create_secrets", return_value={"crm": {}}),
             patch("src.ui_qt.save_yaml_mapping", side_effect=fake_save),
         ):
@@ -296,8 +297,34 @@ class UiQtTests(unittest.TestCase):
 
         self.assertEqual(result["class_page_title"], "开课中 / 260306期【周五】 / C03068")
         crm_config = saved_payload["crm"]
+        self.assertEqual(crm_config["cookie"], "foo=bar")
         self.assertEqual(crm_config["ui_display"]["realtime"]["class_name"], "C03068")
         self.assertEqual(crm_config["ui_display"]["realtime"]["course_name"], "周五晚")
+
+
+    def test_save_ui_preferences_persists_stage_messages_to_custom_schedule_times(self) -> None:
+        with patch("src.ui_qt.list_browser_profiles", return_value=["Default"]):
+            window = ui_qt.ClassflowQtWindow()
+            self.addCleanup(window.close)
+
+        saved_payload: dict[str, object] = {}
+
+        def fake_save(_path, payload):
+            saved_payload.clear()
+            saved_payload.update(payload)
+
+        with (
+            patch.object(window, "_load_or_create_secrets", return_value={"crm": {}, "execution_panel": {}}),
+            patch("src.ui_qt.save_yaml_mapping", side_effect=fake_save),
+        ):
+            window.first_time_input.setText("20:00")
+            window.first_message_input.setPlainText("first message")
+            window._save_ui_preferences()
+
+        time_configs = saved_payload["execution_panel"]["time_configs"]
+        self.assertEqual(time_configs["20:00"]["message"], "first message")
+        self.assertEqual(time_configs["20:00"]["target_sheet"], "unattended")
+        self.assertEqual(time_configs["20:00"]["audience"], "未到课学生")
 
 
     def test_save_ui_preferences_persists_delivery_mode_and_webhook(self) -> None:
@@ -358,6 +385,31 @@ class UiQtTests(unittest.TestCase):
             calls,
             [("一键群发失败", "正在打开分班池并执行群发准备，请稍候…")],
         )
+
+
+    def test_get_selected_realtime_time_point_uses_current_time_by_default(self) -> None:
+        with patch("src.ui_qt.list_browser_profiles", return_value=["Default"]):
+            window = ui_qt.ClassflowQtWindow()
+            self.addCleanup(window.close)
+
+        with patch("src.ui_qt.time.strftime", return_value="20:00"):
+            window.realtime_custom_time_combo.setCurrentText("当前时间")
+            self.assertEqual(window._get_selected_realtime_time_point("first"), "20:00")
+
+    def test_get_selected_realtime_time_point_respects_manual_override(self) -> None:
+        with patch("src.ui_qt.list_browser_profiles", return_value=["Default"]):
+            window = ui_qt.ClassflowQtWindow()
+            self.addCleanup(window.close)
+
+        window.realtime_custom_time_combo.setCurrentText("20:15")
+        self.assertEqual(window._get_selected_realtime_time_point("first"), "20:15")
+
+    def test_normalize_time_text_accepts_single_digit_hour(self) -> None:
+        with patch("src.ui_qt.list_browser_profiles", return_value=["Default"]):
+            window = ui_qt.ClassflowQtWindow()
+            self.addCleanup(window.close)
+
+        self.assertEqual(window._normalize_time_text("1:09"), "01:09")
 
 
 if __name__ == "__main__":

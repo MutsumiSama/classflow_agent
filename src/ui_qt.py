@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QEvent, QThread, QTimer, QUrl, Qt, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QAction, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -27,12 +27,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QPlainTextEdit,
     QScrollArea,
     QSizePolicy,
     QSpacerItem,
+    QStyle,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
@@ -420,6 +423,10 @@ class ClassflowQtWindow(QMainWindow):
         self._schedule_status_text = "自动定时未启动"
         self._header_status_ready = False
         self._header_status_blink_on = True
+        self._active_toast: QWidget | None = None
+        self._tray_icon: QSystemTrayIcon | None = None
+        self._tray_exit_requested = False
+        self._tray_notice_shown = False
 
         teacher_name = _display_name_for_teacher(self.config.get("project", {}).get("teacher_name"))
         self.setWindowTitle(f"Classflow Agent | {teacher_name}")
@@ -442,6 +449,7 @@ class ClassflowQtWindow(QMainWindow):
         self._refresh_status()
         self._refresh_realtime_button_text()
         self._apply_active_tab("realtime")
+        self._setup_tray_icon()
         self.header_status_blink_timer.start()
 
     def _build_ui(self) -> None:
@@ -726,11 +734,16 @@ class ClassflowQtWindow(QMainWindow):
         self.realtime_time_combo.currentTextChanged.connect(self._refresh_realtime_button_text)
         self._compact_field(self.realtime_time_combo)
         self.realtime_time_combo.setMaximumWidth(170)
+        self.realtime_custom_time_combo = QComboBox()
+        self.realtime_custom_time_combo.setEditable(True)
+        self._compact_field(self.realtime_custom_time_combo)
+        self.realtime_custom_time_combo.setMaximumWidth(120)
+        self._refresh_quick_time_choices()
 
         section_hint = QLabel("上课时优先使用这里，快速生成当前时间点的执行名单。")
         section_hint.setObjectName("hintText")
         section_hint.setWordWrap(True)
-        layout.addWidget(section_hint, 0, 0, 1, 4)
+        layout.addWidget(section_hint, 0, 0, 1, 5)
 
         layout.addWidget(QLabel("执行动作"), 1, 0)
         layout.addWidget(self.realtime_time_combo, 1, 1)
@@ -1182,6 +1195,85 @@ class ClassflowQtWindow(QMainWindow):
             return stage
         return "first"
 
+    def _refresh_quick_time_choices(self) -> None:
+        """Refresh the quick realtime time picker while preserving the current value."""
+        if not hasattr(self, "realtime_custom_time_combo"):
+            return
+
+        current_text = self._normalize_time_text(self.realtime_custom_time_combo.currentText())
+        choices = ["当前时间"]
+        seen: set[str] = {"当前时间"}
+        schedule_times = [
+            self._normalize_time_text(self.first_time_input.text()) if hasattr(self, "first_time_input") else "",
+            self._normalize_time_text(self.second_time_input.text()) if hasattr(self, "second_time_input") else "",
+            self._normalize_time_text(self.final_time_input.text()) if hasattr(self, "final_time_input") else "",
+        ]
+        for value in schedule_times + REALTIME_TIME_CHOICES:
+            if not value or value in seen:
+                continue
+            choices.append(value)
+            seen.add(value)
+
+        self.realtime_custom_time_combo.blockSignals(True)
+        self.realtime_custom_time_combo.clear()
+        self.realtime_custom_time_combo.addItems(choices)
+        self.realtime_custom_time_combo.setCurrentText(current_text or "当前时间")
+        self.realtime_custom_time_combo.blockSignals(False)
+
+    def _normalize_time_text(self, value: str) -> str:
+        """Normalize teacher-entered times like 1:09 to 01:09."""
+        text = str(value).strip()
+        if not text:
+            return ""
+        match = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+        if not match:
+            return text
+        hour = int(match.group(1))
+        minute = int(match.group(2))
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            return f"{hour:02d}:{minute:02d}"
+        return text
+
+    def _get_selected_realtime_time_point(self, stage: str | None = None) -> str:
+        """Return the realtime time chosen in the quick area."""
+        selected_stage = stage or self._get_selected_realtime_stage()
+        selected_text = ""
+        if hasattr(self, "realtime_custom_time_combo"):
+            selected_text = self._normalize_time_text(self.realtime_custom_time_combo.currentText())
+
+        if not selected_text or selected_text == "当前时间":
+            return time.strftime("%H:%M")
+        if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", selected_text):
+            return selected_text
+        return self._resolve_stage_to_time_point(selected_stage)
+
+    def _persist_runtime_realtime_time_config(self, stage: str, time_point: str) -> None:
+        """Persist the selected stage message/target config to the actual runtime time."""
+        secrets = self._load_or_create_secrets()
+        execution_panel_config = _ensure_mapping(secrets, "execution_panel")
+        time_configs = _ensure_mapping(execution_panel_config, "time_configs")
+
+        default_time_point = STAGE_MESSAGE_TIME_POINTS.get(stage, "19:05")
+        default_time_config = _ensure_mapping(time_configs, default_time_point)
+        if "target_sheet" not in default_time_config:
+            default_time_config["target_sheet"] = "phone_followup_19_40" if stage == "final" else "unattended"
+        if "audience" not in default_time_config:
+            default_time_config["audience"] = "电话跟进学生" if stage == "final" else "未到课学生"
+
+        stage_messages = {
+            "first": self.first_message_input.toPlainText().strip(),
+            "second": self.second_message_input.toPlainText().strip(),
+            "final": self.final_message_input.toPlainText().strip(),
+        }
+        default_time_config["message"] = stage_messages.get(stage, "")
+
+        runtime_time_config = _ensure_mapping(time_configs, time_point)
+        runtime_time_config["target_sheet"] = default_time_config.get("target_sheet", "unattended")
+        runtime_time_config["audience"] = default_time_config.get("audience", "未到课学生")
+        runtime_time_config["message"] = default_time_config.get("message", "")
+
+        save_yaml_mapping(self.secrets_path, secrets)
+
     def _resolve_stage_to_time_point(self, stage: str) -> str:
         """Map a teacher-facing stage to the backend realtime checkpoint."""
         default_aliases = {"first": "19:05", "second": "19:20", "final": "19:40"}
@@ -1199,7 +1291,7 @@ class ClassflowQtWindow(QMainWindow):
 
         trigger_time = schedule_value_map.get(stage, "")
         if trigger_time:
-            return self._build_schedule_alias(trigger_time, default_aliases[stage])
+            return trigger_time
         return default_aliases.get(stage, "19:05")
 
     def _load_state_from_config(self) -> None:
@@ -1261,6 +1353,7 @@ class ClassflowQtWindow(QMainWindow):
         self.first_message_input.setPlainText(_get_stage_message_from_config(self.config, "first"))
         self.second_message_input.setPlainText(_get_stage_message_from_config(self.config, "second"))
         self.final_message_input.setPlainText(_get_stage_message_from_config(self.config, "final"))
+        self._refresh_quick_time_choices()
         if hasattr(self, "study_anchor_editor"):
             self.study_anchor_editor.setPlainText(self._serialize_class_term_anchors())
 
@@ -1445,9 +1538,20 @@ class ClassflowQtWindow(QMainWindow):
             "final": self.final_message_input.toPlainText().strip(),
         }
         for stage, message in stage_messages.items():
-            time_point = STAGE_MESSAGE_TIME_POINTS[stage]
-            time_config = _ensure_mapping(time_configs, time_point)
-            time_config["message"] = message
+            default_time_point = STAGE_MESSAGE_TIME_POINTS[stage]
+            default_time_config = _ensure_mapping(time_configs, default_time_point)
+            if "target_sheet" not in default_time_config:
+                default_time_config["target_sheet"] = "phone_followup_19_40" if stage == "final" else "unattended"
+            if "audience" not in default_time_config:
+                default_time_config["audience"] = "电话跟进学生" if stage == "final" else "未到课学生"
+            default_time_config["message"] = message
+
+            actual_time_point = self._resolve_stage_to_time_point(stage)
+            actual_time_config = _ensure_mapping(time_configs, actual_time_point)
+            for field_name in ["target_sheet", "audience"]:
+                if field_name in default_time_config:
+                    actual_time_config[field_name] = default_time_config[field_name]
+            actual_time_config["message"] = message
 
         dingtalk_config = _ensure_mapping(secrets, "dingtalk")
         dingtalk_config["enabled"] = bool(delivery_config["dingtalk_enabled"])
@@ -1476,7 +1580,14 @@ class ClassflowQtWindow(QMainWindow):
         self._refresh_status()
         self._append_log("已从磁盘刷新配置。")
 
-    def _run_command(self, cli_args: list[str], panel_mode: str, time_point: str | None = None) -> None:
+    def _run_command(
+        self,
+        cli_args: list[str],
+        panel_mode: str,
+        time_point: str | None = None,
+        *,
+        auto_run_one_click: bool = False,
+    ) -> Path | None:
         self._save_ui_preferences()
         self.config = load_config(self.config_path)
         command = build_runtime_command(["-m", "src.main", *cli_args])
@@ -1509,8 +1620,16 @@ class ClassflowQtWindow(QMainWindow):
 
         panel_path = _find_latest_panel(self.paths["output_dir"], panel_mode, time_point)
         should_open_local = bool(self.config.get("execution_panel", {}).get("auto_open", False))
-        if panel_path is not None and should_open_local:
-            self._show_panel_preview(panel_path, panel_mode=panel_mode, time_point=time_point)
+        if panel_path is not None and auto_run_one_click:
+            self._run_one_click_send_for_panel(panel_path)
+        elif panel_path is not None and should_open_local:
+            self._show_panel_preview(
+                panel_path,
+                panel_mode=panel_mode,
+                time_point=time_point,
+                auto_run_one_click=auto_run_one_click,
+            )
+        return panel_path
 
     def _collect_cookie_task_result(
         self,
@@ -1725,13 +1844,19 @@ class ClassflowQtWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "启动失败", f"{exc}\n\n{traceback.format_exc()}")
 
-    def _run_realtime(self) -> None:
+    def _run_realtime(self, *, auto_run_one_click: bool = False) -> Path | None:
         try:
             stage = self._get_selected_realtime_stage()
             time_point = self._resolve_stage_to_time_point(stage)
-            self._run_command(["realtime", time_point], "realtime", time_point)
+            return self._run_command(
+                ["realtime", time_point],
+                "realtime",
+                time_point,
+                auto_run_one_click=auto_run_one_click,
+            )
         except Exception as exc:
             QMessageBox.critical(self, "执行失败", str(exc))
+            return None
 
     def _run_download_only(self) -> None:
         try:
@@ -1900,11 +2025,20 @@ class ClassflowQtWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, "一键群发失败", str(exc))
 
-    def _show_panel_preview(self, panel_path: Path, *, panel_mode: str, time_point: str | None = None) -> None:
+    def _show_panel_preview(
+        self,
+        panel_path: Path,
+        *,
+        panel_mode: str,
+        time_point: str | None = None,
+        auto_run_one_click: bool = False,
+    ) -> None:
         panel_text = panel_path.read_text(encoding="utf-8", errors="replace")
 
         dialog = QDialog(self)
         dialog.setModal(True)
+        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
         dialog.setWindowTitle("执行名单预览")
         dialog.resize(760, 680)
 
@@ -1945,6 +2079,11 @@ class ClassflowQtWindow(QMainWindow):
         close_button = self._utility_button("关闭", dialog.accept)
         button_row.addWidget(close_button)
         layout.addLayout(button_row)
+
+        QTimer.singleShot(0, dialog.raise_)
+        QTimer.singleShot(0, dialog.activateWindow)
+        if auto_run_one_click and panel_mode == "realtime":
+            QTimer.singleShot(0, lambda: self._run_one_click_send_for_panel(panel_path))
 
         dialog.exec()
 
@@ -2062,23 +2201,23 @@ class ClassflowQtWindow(QMainWindow):
     def _check_schedule(self) -> None:
         current_time = time.strftime("%H:%M")
         schedule_map = {
-            "first": self.first_time_input.text().strip() if self.first_enabled_checkbox.isChecked() else "",
-            "second": self.second_time_input.text().strip() if self.second_enabled_checkbox.isChecked() else "",
-            "final": self.final_time_input.text().strip() if self.final_enabled_checkbox.isChecked() else "",
+            "first": self._normalize_time_text(self.first_time_input.text()) if self.first_enabled_checkbox.isChecked() else "",
+            "second": self._normalize_time_text(self.second_time_input.text()) if self.second_enabled_checkbox.isChecked() else "",
+            "final": self._normalize_time_text(self.final_time_input.text()) if self.final_enabled_checkbox.isChecked() else "",
         }
-        default_aliases = {"first": "19:05", "second": "19:20", "final": "19:40"}
-
         for stage, trigger_time in schedule_map.items():
             if not trigger_time or trigger_time != current_time or trigger_time in self.triggered_schedule_times:
                 continue
             self.triggered_schedule_times.add(trigger_time)
-            time_point = self._build_schedule_alias(trigger_time, default_aliases[stage])
+            time_point = trigger_time
             self._set_combo_value_by_data(self.realtime_time_combo, stage)
+            if hasattr(self, "realtime_custom_time_combo"):
+                self.realtime_custom_time_combo.setCurrentText(trigger_time)
             self._append_log(f"定时触发：{stage} -> {time_point}")
-            self._run_realtime()
-            if self.schedule_one_click_checkbox.isChecked():
+            auto_one_click = self.schedule_one_click_checkbox.isChecked()
+            if auto_one_click:
                 self._append_log("定时触发后继续执行一键群发。")
-                self._run_one_click_send()
+            self._run_realtime(auto_run_one_click=auto_one_click)
 
     def _refresh_status(self) -> None:
         """Refresh user-facing config summaries and the follow-up import state."""
@@ -2726,6 +2865,7 @@ class ClassflowQtWindow(QMainWindow):
             self._append_log(f"学情表已生成：{output_path.name}")
             if isinstance(getattr(self, "study_sheet_status_label", None), QLabel):
                 self.study_sheet_status_label.setText(f"课后学情：已生成 {output_path.name}")
+            self._open_path(output_path)
             QMessageBox.information(self, "导出完成", f"学情表已生成：\n{output_path}")
 
     def _choose_study_sheet_export_files(self) -> list[Path]:
@@ -3143,6 +3283,313 @@ class ClassflowQtWindow(QMainWindow):
         layout.addWidget(self.log_view)
         return group
 
+    def _build_quick_group(self) -> QGroupBox:
+        group = QGroupBox("课中执行")
+        layout = QGridLayout(group)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setHorizontalSpacing(10)
+        layout.setVerticalSpacing(10)
+
+        self.realtime_time_combo = QComboBox()
+        for stage_key, label in REALTIME_STAGE_OPTIONS:
+            self.realtime_time_combo.addItem(label, stage_key)
+        self._set_combo_value_by_data(self.realtime_time_combo, "first")
+        self.realtime_time_combo.currentTextChanged.connect(self._refresh_realtime_button_text)
+        self._compact_field(self.realtime_time_combo)
+        self.realtime_time_combo.setMaximumWidth(170)
+
+        self.realtime_custom_time_combo = QComboBox()
+        self.realtime_custom_time_combo.setEditable(True)
+        self._compact_field(self.realtime_custom_time_combo)
+        self.realtime_custom_time_combo.setMaximumWidth(120)
+        self._refresh_quick_time_choices()
+
+        section_hint = QLabel("上课时先在这里生成名单，再在预览窗口里继续执行一键群发。")
+        section_hint.setObjectName("hintText")
+        section_hint.setWordWrap(True)
+        layout.addWidget(section_hint, 0, 0, 1, 5)
+
+        layout.addWidget(QLabel("名单场景"), 1, 0)
+        layout.addWidget(self.realtime_time_combo, 1, 1)
+        layout.addWidget(QLabel("时间"), 1, 2)
+        layout.addWidget(self.realtime_custom_time_combo, 1, 3)
+        self.realtime_execute_button = self._primary_button("生成名单", self._run_realtime)
+        layout.addWidget(self.realtime_execute_button, 1, 4)
+
+        action_grid = QGridLayout()
+        action_grid.setHorizontalSpacing(8)
+        action_grid.setVerticalSpacing(8)
+        action_grid.addWidget(self._secondary_button("仅下载 CRM", self._run_download_only), 0, 0)
+        action_grid.addWidget(self._secondary_button("打开输出目录", self._open_output_dir), 0, 1)
+        action_grid.addWidget(self._secondary_button("测试当前配置", self._test_current_config), 0, 2)
+        layout.addLayout(action_grid, 2, 0, 1, 5)
+
+        self.message_toggle_button = self._utility_button("▸ 群发文案配置", self._toggle_message_details)
+        layout.addWidget(self.message_toggle_button, 3, 0, 1, 2)
+
+        self.message_details_panel = QFrame()
+        self.message_details_panel.setObjectName("statusCard")
+        message_layout = QGridLayout(self.message_details_panel)
+        message_layout.setContentsMargins(14, 14, 14, 14)
+        message_layout.setHorizontalSpacing(10)
+        message_layout.setVerticalSpacing(8)
+
+        self.first_message_input = QPlainTextEdit()
+        self.second_message_input = QPlainTextEdit()
+        self.final_message_input = QPlainTextEdit()
+        for editor in [self.first_message_input, self.second_message_input, self.final_message_input]:
+            editor.setPlaceholderText("可自定义群发文案")
+            editor.setMinimumHeight(72)
+            editor.setMaximumHeight(72)
+
+        message_layout.addWidget(QLabel("第一轮文案"), 0, 0)
+        message_layout.addWidget(self.first_message_input, 0, 1)
+        message_layout.addWidget(QLabel("第二轮文案"), 1, 0)
+        message_layout.addWidget(self.second_message_input, 1, 1)
+        message_layout.addWidget(QLabel("电话跟进文案"), 2, 0)
+        message_layout.addWidget(self.final_message_input, 2, 1)
+        self.message_details_panel.setVisible(False)
+        layout.addWidget(self.message_details_panel, 4, 0, 1, 5)
+        return group
+
+    def _build_schedule_group(self) -> QGroupBox:
+        group = QGroupBox("自动课堂流程")
+        layout = QGridLayout(group)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setHorizontalSpacing(10)
+        layout.setVerticalSpacing(10)
+
+        self.first_enabled_checkbox = QCheckBox("启用")
+        self.second_enabled_checkbox = QCheckBox("启用")
+        self.final_enabled_checkbox = QCheckBox("启用")
+        for checkbox in [self.first_enabled_checkbox, self.second_enabled_checkbox, self.final_enabled_checkbox]:
+            checkbox.setChecked(True)
+
+        self.schedule_one_click_checkbox = QCheckBox("自动一键群发（需手动点击发送）")
+        self.schedule_one_click_checkbox.setChecked(False)
+
+        self.first_time_input = QLineEdit("19:05")
+        self.second_time_input = QLineEdit("19:20")
+        self.final_time_input = QLineEdit("19:40")
+        for field in [self.first_time_input, self.second_time_input, self.final_time_input]:
+            self._compact_field(field)
+            field.setMaximumWidth(170)
+            field.textChanged.connect(self._refresh_quick_time_choices)
+
+        self.schedule_status_label = QLabel(self._schedule_status_text)
+        self.schedule_status_label.setObjectName("techText")
+
+        layout.addWidget(QLabel("第一轮提醒"), 0, 0)
+        layout.addWidget(self.first_enabled_checkbox, 0, 1)
+        layout.addWidget(self.first_time_input, 0, 2)
+
+        layout.addWidget(QLabel("第二轮提醒"), 1, 0)
+        layout.addWidget(self.second_enabled_checkbox, 1, 1)
+        layout.addWidget(self.second_time_input, 1, 2)
+
+        layout.addWidget(QLabel("电话跟进"), 2, 0)
+        layout.addWidget(self.final_enabled_checkbox, 2, 1)
+        layout.addWidget(self.final_time_input, 2, 2)
+
+        layout.addWidget(self.schedule_one_click_checkbox, 3, 0, 1, 3)
+
+        self.start_schedule_button = self._primary_button("启动定时", self._start_schedule)
+        self.stop_schedule_button = self._utility_button("停止定时", self._stop_schedule)
+        buttons_row = QHBoxLayout()
+        buttons_row.setSpacing(10)
+        buttons_row.addWidget(self.start_schedule_button)
+        buttons_row.addWidget(self.stop_schedule_button)
+        buttons_row.addStretch(1)
+        layout.addLayout(buttons_row, 4, 0, 1, 3)
+        layout.addWidget(self.schedule_status_label, 5, 0, 1, 3)
+        self._refresh_quick_time_choices()
+        return group
+
+    def _run_realtime(self, *, auto_run_one_click: bool = False) -> Path | None:
+        try:
+            stage = self._get_selected_realtime_stage()
+            time_point = self._get_selected_realtime_time_point(stage)
+            self._persist_runtime_realtime_time_config(stage, time_point)
+            return self._run_command(
+                ["realtime", time_point],
+                "realtime",
+                time_point,
+                auto_run_one_click=auto_run_one_click,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "执行失败", str(exc))
+            return None
+
+    def _run_download_only(self) -> None:
+        try:
+            stage = self._get_selected_realtime_stage()
+            time_point = self._get_selected_realtime_time_point(stage)
+            self._persist_runtime_realtime_time_config(stage, time_point)
+            self._run_command(["--download-only", "realtime", time_point], "realtime", None)
+        except Exception as exc:
+            QMessageBox.critical(self, "执行失败", str(exc))
+
+    def _resolve_panel_path_for_shift_pool(self) -> Path:
+        """Resolve the most relevant panel file to use for one-click messaging."""
+        stage = self._get_selected_realtime_stage()
+        selected_text = ""
+        if hasattr(self, "realtime_custom_time_combo"):
+            selected_text = self.realtime_custom_time_combo.currentText().strip()
+
+        preferred_time_point = (
+            selected_text
+            if re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", selected_text)
+            else self._resolve_stage_to_time_point(stage)
+        )
+        preferred_panel = _find_latest_panel(self.paths["output_dir"], "realtime", preferred_time_point)
+        if preferred_panel is not None:
+            return preferred_panel
+
+        now_panel = self.paths["output_dir"] / "execution_panel_now.txt"
+        realtime_panels = sorted(
+            self.paths["output_dir"].glob("execution_panel_*.txt"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        for candidate in realtime_panels:
+            if candidate.is_file():
+                return candidate
+        if now_panel.exists():
+            return now_panel
+        raise FileNotFoundError("请先生成一份执行面板，再执行一键群发。")
+
+    def _show_toast(self, title: str, message: str, timeout_ms: int = 3200) -> None:
+        existing_toast = getattr(self, "_active_toast", None)
+        if isinstance(existing_toast, QWidget):
+            existing_toast.close()
+            existing_toast.deleteLater()
+
+        toast = QFrame(
+            None,
+            Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool,
+        )
+        toast.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        toast.setObjectName("toastMessage")
+        toast.setStyleSheet(
+            """
+            QFrame#toastMessage {
+                background: rgba(17, 24, 39, 0.96);
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                border-radius: 14px;
+            }
+            QLabel#toastTitle {
+                color: #ffffff;
+                font-size: 14px;
+                font-weight: 700;
+            }
+            QLabel#toastText {
+                color: #e5e7eb;
+                font-size: 13px;
+            }
+            """
+        )
+
+        layout = QVBoxLayout(toast)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(6)
+
+        title_label = QLabel(title)
+        title_label.setObjectName("toastTitle")
+        layout.addWidget(title_label)
+
+        message_label = QLabel(message)
+        message_label.setObjectName("toastText")
+        message_label.setWordWrap(True)
+        layout.addWidget(message_label)
+
+        toast.adjustSize()
+        toast.resize(max(toast.width(), 320), toast.height())
+
+        screen = self.windowHandle().screen() if self.windowHandle() else QApplication.primaryScreen()
+        available_geometry = screen.availableGeometry() if screen is not None else self.geometry()
+        x = available_geometry.right() - toast.width() - 18
+        y = available_geometry.bottom() - toast.height() - 18
+        toast.move(x, y)
+        toast.show()
+
+        self._active_toast = toast
+
+        def _close_toast() -> None:
+            if self._active_toast is toast:
+                self._active_toast = None
+            toast.close()
+            toast.deleteLater()
+
+        QTimer.singleShot(timeout_ms, _close_toast)
+
+    def _handle_payload_capture_success(self, result: object) -> None:
+        payload = result if isinstance(result, dict) else {}
+        page_url = str(payload.get("page_url", "")).strip()
+        mode = str(payload.get("mode", "")).strip()
+        if page_url:
+            self.start_url_input.setText(page_url)
+            self._append_log(f"已自动更新班级页地址：{page_url}")
+        if mode:
+            self._append_log(f"已抓取并保存 {mode} 导出参数。")
+        cookie_length = int(payload.get("cookie_length", 0) or 0)
+        if cookie_length:
+            self._append_log(f"已同步当前登录状态，长度 {cookie_length}。")
+        self._refresh_from_disk()
+        self._append_log("班级设置记录完成。")
+        self._show_toast("同步完成", "已保存当前导出参数，并自动记录班级页地址。")
+
+    def _test_current_config(self) -> None:
+        try:
+            stage = self._get_selected_realtime_stage()
+            realtime_point = self._resolve_stage_to_time_point(stage)
+            self._run_command(["--download-only", "realtime", realtime_point], "realtime", None)
+            self._run_command(["--download-only", "now"], "t1", None)
+            self._show_toast("测试完成", "实时跟进和完课情况下载测试都通过了。")
+        except Exception as exc:
+            QMessageBox.critical(self, "测试失败", str(exc))
+
+    def _handle_shift_pool_import_success(self, result: object) -> None:
+        payload = result if isinstance(result, dict) else {}
+        ids_count = int(payload.get("ids_count", 0))
+        selected_count = int(payload.get("selected_count", 0))
+        panel_path = str(payload.get("panel_path", "")).strip()
+        qywx_clicked = bool(payload.get("qywx_clicked", False))
+        message_filled = bool(payload.get("message_filled", False))
+
+        self._append_log(f"一键群发准备完成：已导入 {ids_count} 个 ID，当前勾选 {selected_count} 条。")
+        if panel_path:
+            self._append_log(f"导入来源：{panel_path}")
+        if qywx_clicked:
+            self._append_log("已点击企微群发。")
+        if message_filled:
+            self._append_log("已自动填入群发文案。")
+
+        detail_lines = [
+            f"已导入 {ids_count} 个 ID，并完成表格全选。",
+            f"当前勾选数量：{selected_count}",
+        ]
+        if qywx_clicked:
+            detail_lines.append("已点击企微群发。")
+        if message_filled:
+            detail_lines.append("已自动填入群发文案。")
+        self._show_toast("一键群发准备完成", "\n".join(detail_lines), timeout_ms=4200)
+
+    def _handle_study_sheet_success(self, result: object) -> None:
+        payload = result if isinstance(result, dict) else {}
+        output_value = str(payload.get("output_path", "")).strip()
+        output_path = Path(output_value) if output_value else None
+        source_paths = payload.get("source_paths", [])
+        if isinstance(source_paths, (list, tuple)):
+            source_names = [Path(str(path)).name for path in source_paths if str(path).strip()]
+            if source_names:
+                self._append_log(f"学情来源：{'、'.join(source_names)}")
+        if output_path:
+            self._append_log(f"学情表已生成：{output_path.name}")
+            if isinstance(getattr(self, "study_sheet_status_label", None), QLabel):
+                self.study_sheet_status_label.setText(f"课后学情：已生成 {output_path.name}")
+            self._open_path(output_path)
+            self._show_toast("导出完成", f"学情表已生成：{output_path.name}")
+
     def _apply_header_status_indicator(self) -> None:
         if self._header_status_ready:
             color = "#16a34a" if self._header_status_blink_on else "#bbf7d0"
@@ -3219,9 +3666,83 @@ class ClassflowQtWindow(QMainWindow):
             style.unpolish(button)
             style.polish(button)
 
+    def _setup_tray_icon(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+
+        tray_icon = self.windowIcon()
+        if tray_icon.isNull():
+            tray_icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+
+        self._tray_icon = QSystemTrayIcon(tray_icon, self)
+        self._tray_icon.setToolTip("Classflow Agent")
+
+        tray_menu = QMenu(self)
+        show_action = QAction("显示主窗口", self)
+        hide_action = QAction("隐藏到托盘", self)
+        exit_action = QAction("退出", self)
+
+        show_action.triggered.connect(self._restore_from_tray)
+        hide_action.triggered.connect(lambda: self._hide_to_tray(show_notice=False))
+        exit_action.triggered.connect(self._quit_from_tray)
+
+        tray_menu.addAction(show_action)
+        tray_menu.addAction(hide_action)
+        tray_menu.addSeparator()
+        tray_menu.addAction(exit_action)
+
+        self._tray_icon.setContextMenu(tray_menu)
+        self._tray_icon.activated.connect(self._handle_tray_activated)
+        self._tray_icon.show()
+
+    def _handle_tray_activated(self, reason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+            QSystemTrayIcon.ActivationReason.Trigger,
+        ):
+            if self.isHidden():
+                self._restore_from_tray()
+            else:
+                self._hide_to_tray(show_notice=False)
+
+    def _hide_to_tray(self, *, show_notice: bool = True) -> None:
+        if self._tray_icon is None:
+            return
+        self.hide()
+        if show_notice and not self._tray_notice_shown:
+            self._tray_icon.showMessage(
+                "Classflow Agent",
+                "已隐藏到系统托盘，双击右下角图标可恢复窗口。",
+                QSystemTrayIcon.MessageIcon.Information,
+                2500,
+            )
+            self._tray_notice_shown = True
+
+    def _restore_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_from_tray(self) -> None:
+        self._tray_exit_requested = True
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+        self.close()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        if event.type() == QEvent.Type.WindowStateChange and self.isMinimized() and self._tray_icon is not None:
+            QTimer.singleShot(0, self._hide_to_tray)
+        super().changeEvent(event)
+
     def closeEvent(self, event) -> None:  # noqa: N802
+        if self._tray_icon is not None and not self._tray_exit_requested:
+            event.ignore()
+            self._hide_to_tray(show_notice=True)
+            return
         self.schedule_timer.stop()
         self.header_status_blink_timer.stop()
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
         super().closeEvent(event)
 
 
@@ -3229,6 +3750,7 @@ def launch_ui() -> None:
     """Launch the PySide6 UI."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Classflow Agent")
+    app.setQuitOnLastWindowClosed(False)
 
     window = ClassflowQtWindow()
 

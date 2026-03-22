@@ -427,6 +427,7 @@ def automate_shift_pool_import_from_debug_port(
         }})()
         """
         result = _evaluate_debug_expression(connection, import_script, request_id=23)
+        _send_debug_command(connection, 24, "Page.bringToFront")
     finally:
         connection.close()
 
@@ -447,6 +448,7 @@ def launch_browser_remote_debugging(
     executable = find_browser_executable(browser)
     debug_user_data_dir = _build_debug_user_data_dir(browser)
     debug_user_data_dir.mkdir(parents=True, exist_ok=True)
+    _sync_debug_browser_bookmarks(browser=browser, profile=profile, debug_user_data_dir=debug_user_data_dir)
     command = [
         str(executable),
         f"--remote-debugging-port={port}",
@@ -549,6 +551,25 @@ def _build_debug_user_data_dir(browser: str) -> Path:
     """Return a dedicated user-data-dir for remote debugging sessions."""
     base_dir = Path(tempfile.gettempdir()) / "classflow_agent_browser_debug"
     return base_dir / browser.strip().lower()
+
+
+def _sync_debug_browser_bookmarks(
+    browser: str,
+    profile: str,
+    debug_user_data_dir: Path,
+    user_data_dir: str | Path | None = None,
+) -> None:
+    """Copy bookmark files from the regular Chromium profile into the debug profile."""
+    source_root = get_user_data_dir(browser, user_data_dir)
+    source_profile_dir = source_root / profile
+    target_profile_dir = debug_user_data_dir / profile
+    target_profile_dir.mkdir(parents=True, exist_ok=True)
+
+    for file_name in ["Bookmarks", "Bookmarks.bak"]:
+        source_file = source_profile_dir / file_name
+        if not source_file.exists():
+            continue
+        shutil.copy2(source_file, target_profile_dir / file_name)
 
 
 def find_browser_executable(browser: str) -> Path:

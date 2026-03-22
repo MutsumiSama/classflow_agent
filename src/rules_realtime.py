@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, time
 from typing import Any
 
@@ -14,7 +15,9 @@ FINAL_FOLLOWUP_TIMES = {"15:40", "19:40"}
 
 def validate_realtime_time(time_point: str) -> None:
     """Validate supported realtime checkpoints."""
-    if time_point not in VALID_REALTIME_TIMES:
+    if time_point in VALID_REALTIME_TIMES:
+        return
+    if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", str(time_point).strip()):
         raise ValueError(f"Unsupported realtime time: {time_point}")
 
 
@@ -25,12 +28,13 @@ def generate_realtime_outputs(
 ) -> dict[str, pd.DataFrame]:
     """Generate realtime output sheets from a normalized dataset."""
     validate_realtime_time(time_point)
+    is_final_followup = _is_final_followup_checkpoint(time_point, config)
 
     working_df = _prepare_realtime_dataframe(df, time_point)
 
     excluded_mask = working_df["is_leave"] | working_df["is_self_study"]
     unattended_mask = (~working_df["is_attended"]) & (~excluded_mask)
-    if time_point in FINAL_FOLLOWUP_TIMES:
+    if is_final_followup:
         attended_not_completed_mask = pd.Series(False, index=working_df.index, dtype=bool)
     else:
         attended_not_completed_mask = (
@@ -46,13 +50,31 @@ def generate_realtime_outputs(
         "excluded": _build_excluded_sheet(working_df.loc[excluded_mask].copy(), time_point),
     }
 
-    if time_point in FINAL_FOLLOWUP_TIMES:
+    if is_final_followup:
         followup_mask = unattended_mask
         result["phone_followup_19_40"] = _build_phone_followup_sheet(
             working_df.loc[followup_mask].copy(),
         )
 
     return result
+
+
+def _is_final_followup_checkpoint(time_point: str, config: dict[str, Any] | None) -> bool:
+    """Detect whether one checkpoint should use the final phone-followup logic."""
+    if time_point in FINAL_FOLLOWUP_TIMES:
+        return True
+    if not isinstance(config, dict):
+        return False
+    panel_config = config.get("execution_panel", {})
+    if not isinstance(panel_config, dict):
+        return False
+    time_configs = panel_config.get("time_configs", {})
+    if not isinstance(time_configs, dict):
+        return False
+    time_config = time_configs.get(time_point, {})
+    if not isinstance(time_config, dict):
+        return False
+    return str(time_config.get("target_sheet", "")).strip() == "phone_followup_19_40"
 
 
 def _prepare_realtime_dataframe(df: pd.DataFrame, time_point: str) -> pd.DataFrame:
