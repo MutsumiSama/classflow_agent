@@ -1,175 +1,63 @@
-# 使用说明
+# Classflow Agent使用手册
 
-`classflow_agent` 是给编程猫老师日常使用的本地执行工具。
+[请至钉钉文档查看附件《classflow\_agent\_v1.0.0\_first\_release.zip》](https://alidocs.dingtalk.com/i/nodes/YMyQA2dXW792qoPNIMkA3GY0JzlwrZgb?iframeQuery=anchorId%3DX02mn2vk49e0wy0dtuwpiv&rnd=0.1831991322318698)
 
-当前最常用的能力有 4 个：
+## 使用管理员运行Classflow Agent，第一次打开界面如图
 
-- 读取 CRM 登录态
-- 生成 `realtime` 实时跟进名单
-- 生成 `now` 课后跟进名单
-- 到点自动定时执行
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/613f929f-47f8-493c-a78b-d12e34efe884.png)
 
-## 一次性准备
+## 点击配置浏览器，登录CRM，筛选好条件，点击同步当前班级
 
-1. 安装 Python 3.11 和依赖
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/9f046f10-76f6-4012-849b-22f57e81728e.png)
 
-```powershell
-conda activate classflow_agent
-pip install -r requirements.txt
-```
+点击导出即可
 
-2. 检查这些文件和目录是否存在
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/6c19f219-1258-4aa7-b5ae-53dd7b97d9fc.png)
 
-- `config.yaml`
-- `secrets.yaml`
-- `data/raw`
-- `data/output`
-- `logs`
+## 使用手动执行或自动定时执行即可
 
-## 日常使用
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/da2ef8be-2966-46a4-ac92-cee454ba44dc.png)
 
-### 方式一：打开 UI
+请放心，一键群发只会部署到填写完文案，真正点击发送的还是你自己。
 
-```powershell
-python -m src.main ui
-```
+并没有写任何关于推送到企业微信群发的功能！为了安全性考虑
 
-UI 里的核心区域：
+## 关于导出学情表
 
-- `登录态与班级页`
-- `快速执行`
-- `自动定时`
-- `运行日志`
+### 学情参数需要自己配置，每个班找一个代表，目的是找到锚点可以知道是哪个班
 
-### 方式二：命令行
+因为总览里面原来并没有班级的数据。
 
-实时跟进：
+### ![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/1c91553d-493c-4c27-8080-e15721bd71e3.png)
 
-```powershell
-python -m src.main realtime 19:05
-python -m src.main realtime 19:20
-python -m src.main realtime 19:40
-```
+在CRM总览里，导出三个班的数据
 
-课后 Now 跟进：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/f3dc9d43-51f8-4b98-9dc8-f08e4ce4becd.png)
 
-```powershell
-python -m src.main now
-```
+三个班都导出后，点击导出学情表，导入三个班的总览
 
-仅下载 CRM：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/475c6e5b-8a2b-44e8-b7ba-6f6e0a828f4d.png)
 
-```powershell
-python -m src.main --download-only realtime 19:05
-```
+即可生成学情表。学情表是实时学生缺课的名单，第一次会直接生成备注表
 
-## `realtime` 和 `now` 的区别
+备注表处填写学生的个人情况，学情表会自动合并备注表，得出来的就是
 
-### `realtime`
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/74a9f298-71b5-4962-9806-7bbdd1287363.png "导出学情表结果")
 
-用于课中执行。
+包含了ID，缺课数，当周完课数，跟进情况，备注的实时跟进表
 
-你会在上课过程中跑它，拿到：
+## 技术参数
 
-- 未到课名单
-- 已到课未完课名单
-- 电话跟进名单
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/ac9b9d76-e8a0-47e5-80e7-a38cd1bdf974.png)
 
-### `now`
+技术参数里，可以推送到钉钉群。具体方式：
 
-用于下课后再拉一次当前数据，看看现在还有谁没把课上完，需要继续打电话催促。
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/68084560-10e2-468a-a8cc-a875d096de28.png)
 
-你会在课后跑它，拿到：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/c85cbe6b-a5c2-44e3-8bc9-f3fbe0007db4.png)
 
-- 本周未完成目标名单
-- 连续未完课名单
-- 电话优先级名单
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/a03abaaf-2f7c-4c4b-a817-f7948d839a00.png)
 
-## 输出文件位置
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/mPdnpEbE0YgBmqw9/img/8ac209be-9f11-4c65-a323-b87883302fb5.png)
 
-- 原始 Excel：`data/raw`
-- 结果 Excel：`data/output`
-- TXT 面板：
-  - `data/output/execution_panel_19_05.txt`
-  - `data/output/execution_panel_19_20.txt`
-  - `data/output/execution_panel_19_40.txt`
-  - `data/output/execution_panel_now.txt`
-- 日志：`logs/app.log`
-
-## 登录态怎么处理
-
-推荐两种方式：
-
-1. 手动在 `secrets.yaml` 更新 `crm.cookie`
-2. 在 UI 里点击“读取并保存登录态”
-
-如果 Chrome 本地 Cookie 读取失败：
-
-1. 关闭所有 Chrome
-2. 在 UI 里点“启动调试浏览器”
-3. 在新 Chrome 里登录 CRM
-4. 再点“读取并保存登录态”
-
-## 课次怎么控制
-
-现在支持按模式分别配置：
-
-- `realtime` 用一套 payload
-- `now` 用另一套 payload
-
-配置位置：
-
-- `secrets.yaml -> crm.mode_payload_overrides.realtime`
-- `secrets.yaml -> crm.mode_payload_overrides.now`
-
-## 自动定时怎么用
-
-在 UI 里填好三个时间：
-
-- 第一轮
-- 第二轮
-- 电话跟进
-
-然后点击“启动定时”。
-
-程序会在本机到点后自动执行 `realtime`，结果仍然输出到 `data/output`。
-
-## 常见问题
-
-### 导出来还是旧课次
-
-先检查 `secrets.yaml` 里的：
-
-- `term_id`
-- `class_id`
-- `course_ids`
-
-### `now` 为什么只有一节课
-
-检查：
-
-- `crm.mode_payload_overrides.now.course_ids`
-
-### 自动读取登录态失败
-
-优先尝试：
-
-1. 管理员身份运行 VSCode 或终端
-2. 用“启动调试浏览器”方式获取登录态
-
-### 程序运行了但没有结果
-
-看：
-
-- `logs/app.log`
-
-## 打包
-
-```powershell
-pip install pyinstaller
-powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
-```
-
-打包结果在：
-
-- `dist/classflow_agent`
+把这个地址填写进机器人地址即可把推送推到钉钉群

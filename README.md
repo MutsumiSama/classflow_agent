@@ -1,174 +1,104 @@
-# Classflow Agent
+# 课中促课从3分钟变成3秒，我的IM数据有救了
 
-`classflow_agent` 是给编程猫老师使用的本地执行工具。
+我是一位入职了不久的萌新老师。入职后我发现，每节课我都要做三件事：
 
-这份 README 只讲怎么用。更细的日常操作说明见 [USER_GUIDE.md](/e:/Codemao/classflow_agent/USER_GUIDE.md)。
+1.  回答学生 IM（要求3分钟内）
+    
+2.  找未到课学生
+    
+3.  群发提醒 + 电话跟进
+    
 
-## 1. 环境准备
+我想专心回好IM。所以我做了一个小工具：Classflow Agent
 
-- Python `3.11`
-- Windows
-- 建议使用 conda 环境
+[《Classflow Agent使用手册》](https://alidocs.dingtalk.com/api/doc/transit?dentryUuid=YMyQA2dXW792qoPNIMkA3GY0JzlwrZgb&queryString=utm_medium%3Ddingdoc_doc_plugin_card%26utm_source%3Ddingdoc_doc)++请使用管理员运行++[害羞]
 
-安装依赖：
+它能做一件事：
 
-```powershell
-conda activate classflow_agent
-pip install -r requirements.txt
-```
+**完全接手课中促学工作**
 
-## 2. 先准备哪些文件
+至少可以保证，一直到需要打电话跟进前，都可以专心回复IM
 
-项目根目录下最重要的是这几个文件：
+我们老师就这样：[客服]（每次看到就想起客服小祥有人懂吗）
 
-- [config.yaml](/e:/Codemao/classflow_agent/config.yaml)
-- [secrets.yaml](/e:/Codemao/classflow_agent/secrets.yaml)
-- [USER_GUIDE.md](/e:/Codemao/classflow_agent/USER_GUIDE.md)
+**试用了一周，学生IM使用率增加了20%，IM3分钟回复增加20%**
 
-敏感信息和经常变化的内容建议写在 `secrets.yaml`。
+觉得还算好用，稍微花了点时间完善了下，分享给老师们使用
 
-最常见的写法：
+原流程：
 
-```yaml
-crm:
-  cookie: "你的最新Cookie"
-  mode_payload_overrides:
-    realtime:
-      term_id: 17077
-      class_id: 122508
-      course_ids:
-        - 9337
-    now:
-      term_id: 17077
-      class_id: 122508
-      course_ids:
-        - 9337
-        - 9338
-```
+（勾选班级 → 勾选条件 → 筛选 → 复制 → 群发）\* （2轮 ~ 3轮）用时大概**3分钟**
 
-如果你是通过 UI 抓取当前页面导出参数，程序会自动把对应内容写回 `secrets.yaml`。
+现流程：
 
-## 3. 日常怎么运行
+（课前配置 → 点击发送） \*（2轮 ~ 3轮） 用时：**3秒**[惊讶]
 
-### 方式一：直接开 UI
+++**效率提升 60 倍！**++[偷笑]
 
-```powershell
-python -m src.main ui
-```
+---
 
-这是最推荐的方式。
+[请至钉钉文档查看附件《classflow\_agent\_v1.0.0\_first\_release.zip》](https://alidocs.dingtalk.com/i/nodes/ydxXB52LJq73MwLQHQ9GngnZWqjMp697?iframeQuery=anchorId%3DX02mn27zvgurvlocp0hptc&rnd=0.162282975041258)
 
-### 方式二：命令行
+**来吧，展示！**
 
-课中实时跟进：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/8737d19d-5f39-4606-a34f-8119e065cd94.png "Classflow Agent界面")
 
-```powershell
-python -m src.main realtime 15:05
-python -m src.main realtime 15:20
-python -m src.main realtime 15:40
-python -m src.main realtime 19:05
-python -m src.main realtime 19:20
-python -m src.main realtime 19:40
-```
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/628553bc-5bd6-421c-b059-0b9266e323f2.png "课前配置步骤")
 
-查看完课情况：
+上课之前同步一次当前班级参数，后续 ++**定时全自动群发**++[摸摸]
 
-```powershell
-python -m src.main now
-```
+其实同步班级参数这件事，和自己手动群发是一样的。
 
-只下载 CRM 原始 Excel：
+区别在于**不占用你课堂的时间**，而且一次配置可以自动发几次，还**整理出可视化名单**
 
-```powershell
-python -m src.main --download-only realtime 19:05
-```
+## 手动执行：
 
-如果你已经有本地 Excel，也可以直接指定文件：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/1e770ff2-c1c9-4a3f-a441-6604fe84aaca.png "手动执行结果（往下翻能看到学生名字）")
 
-```powershell
-python -m src.main realtime 19:05 --input-file "E:\你的文件.xlsx"
-python -m src.main now --input-file "E:\你的文件.xlsx"
-```
+这里点击一键群发也可以直接帮你操作到只需要你按下发送键[微笑]
 
-## 4. 输出在哪里
+## 自动执行
 
-原始下载文件：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/722d3b14-cdfc-411d-9da9-8da7cb741ae5.png "自动一键群发执行结果（文案配置可自定义）")
 
-- [data/raw](/e:/Codemao/classflow_agent/data/raw)
+自动一键群发是直接在后台帮你操作到这个界面，**你只需要点下发送，用时1秒**[惊喜]
 
-结果文件：
+## 完课情况查看
 
-- [data/output](/e:/Codemao/classflow_agent/data/output)
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/30f27089-88dd-448c-bca8-84232687f79c.png "完课情况查看结果")
 
-日志：
+这里是看一个班的完课情况哦[可怜]
 
-- [logs](/e:/Codemao/classflow_agent/logs)
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/74a9f298-71b5-4962-9806-7bbdd1287363.png "导出学情表结果")
 
-常见输出包括：
+不过，支持导出三个班总体的学情表，会带着学生的备注，方便电话沟通。
 
-- `system_execution_list_*.xlsx`
-- `execution_panel_19_05.txt`
-- `execution_panel_19_20.txt`
-- `execution_panel_19_40.txt`
-- `execution_panel_now.txt`
+其实这个学情表就是**最新的完课跟进表格，**带有**电话沟通优先级**[惊喜]太好了脑子丢掉了
 
-## 5. 如果要用浏览器登录态
+## 其他功能
 
-推荐流程：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/c7c13edf-01b3-4fa2-90db-a8ecb1c8fdd9.png "技术参数界面")
 
-1. 打开 UI
-2. 启动调试浏览器
-3. 在调试浏览器里登录 CRM
-4. 读取并保存登录态
-5. 如有需要，再抓取当前页面导出参数
+等等...你的意思是说，可以发到我的钉钉上？
 
-注意：
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/78288a3d-d346-4e8e-a152-01995d962922.png?x-oss-process=image/crop,x_0,y_0,w_624,h_636/ignore-error,1 "钉钉推送内容")
 
-- “读取并保存登录态”只更新登录态
-- 班级和课次由 `secrets.yaml` 里的参数决定
+还真可以！而且继续发掘教学流程痛点，可能会真正使用Agent，对接起来很舒服了！
 
-## 6. 自动定时
+![image.png](https://alidocs.oss-cn-zhangjiakou.aliyuncs.com/res/pLdn55X5KbL5Bno8/img/70fe0654-b1cd-4200-b9a8-e7d92d045fe2.png)
 
-可以在 UI 里设置：
+同时支持最小化隐藏到系统托盘，给你更无负担的体验~[可怜]快来试试吧~
 
-- 第一轮
-- 第二轮
-- 电话跟进
+## 后续更新计划
 
-也可以命令行运行：
+更多CRM操作自动化
 
-```powershell
-python -m src.main schedule
-```
+接入Agent，使用Skills进行更智能的自动化
 
-## 7. 打包
+帮帮团电话小助手（一键查询学生手机号和缺课情况）
 
-打包命令：
+## 小白说
 
-```powershell
-conda activate classflow_agent
-powershell -ExecutionPolicy Bypass -File .\build_windows.ps1
-```
+契机是因为第一周的时候急症住了院，只能求医生勉强逃出来把两天直播上了，但把促课工作落下了。所以想做个促课的小工具。
 
-打包产物目录：
-
-- [dist/classflow_agent](/e:/Codemao/classflow_agent/dist/classflow_agent)
-
-打包后直接运行：
-
-- [classflow_agent.exe](/e:/Codemao/classflow_agent/dist/classflow_agent/classflow_agent.exe)
-
-发给别人时，请把整个目录一起给，不要只发 exe。
-
-## 8. 有问题先看哪里
-
-先看这几个地方：
-
-- [logs](/e:/Codemao/classflow_agent/logs)
-- [secrets.yaml](/e:/Codemao/classflow_agent/secrets.yaml)
-- [USER_GUIDE.md](/e:/Codemao/classflow_agent/USER_GUIDE.md)
-
-如果 UI 能打开但数据不对，优先检查：
-
-- 当前登录态是否失效
-- `secrets.yaml` 里的 `realtime` / `now` 参数是不是当前班级和课次
+开发基于谷歌浏览器调试模式，请尽量使用谷歌浏览器~
